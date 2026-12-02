@@ -1,9 +1,5 @@
 {
-    "type": "object",
-    "properties": {
-        "3": {
-            "type": "integer"
-        }
-    },
-    "version": 1
+	"type": "object",
+	"properties": {},
+	"version": 2
 }

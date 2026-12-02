@@ -11,6 +11,7 @@ import { setMaxListeners } from 'events';
 import get from 'lodash/get';
 import type {
 	ExecutionBaseError,
+	ExecutionBlockedReason,
 	ExecutionStatus,
 	ExecutionStorageLocation,
 	ExecutionError,
@@ -59,6 +60,7 @@ import {
 	deepCopy,
 	applyDynamicCredentialsUsage,
 	hasExecutionRunNodes,
+	hasPolicyRefusalMarker,
 	isExecutionOutputRedacted,
 	redactErrorReport,
 } from 'n8n-workflow';
@@ -1559,7 +1561,10 @@ export class WorkflowExecute {
 			// shares this node object (legacy `executionOrder: 'v0'` with multiple wires
 			// into the node): keeping the node enabled lets those later entries execute
 			// normally instead of passing their input through in disabled mode.
-			if (!executionStackEntry.metadata?.resumeError) {
+			if (
+				!executionStackEntry.metadata?.resumeError &&
+				executionStackEntry.metadata?.resumeMode !== 'reexecute'
+			) {
 				executionStackEntry.node.disabled = true;
 			}
 
@@ -1591,17 +1596,20 @@ export class WorkflowExecute {
 			pinDataNodeNames,
 		});
 		if (workflowIssues !== null) {
-			this.markFailedBeforeStart();
+			this.markFailedBeforeStart('invalidWorkflow');
 			throw new WorkflowHasIssuesError(workflowIssues, workflow.nodes);
 		}
 	}
 
-	private markFailedBeforeStart(): boolean {
+	/** Returns the reason when no node of this execution ran, and marks the run with it. */
+	private markFailedBeforeStart(
+		reason: ExecutionBlockedReason,
+	): ExecutionBlockedReason | undefined {
 		const { resultData } = this.runExecutionData;
 		const isResume = this.additionalData.restartExecutionId !== undefined;
-		if (hasExecutionRunNodes(resultData.runData, isResume)) return false;
-		resultData.failedBeforeStart = true;
-		return true;
+		if (hasExecutionRunNodes(resultData.runData, isResume)) return undefined;
+		resultData.failedBeforeStart = reason;
+		return reason;
 	}
 
 	private setupExecution(): {
@@ -1703,8 +1711,10 @@ export class WorkflowExecute {
 		// A retry copies the original's data, flag included; this run decides it afresh.
 		delete this.runExecutionData.resultData.failedBeforeStart;
 
+		let stage: ExecutionBlockedReason = 'startFailed';
 		try {
 			await workflow.expression.acquireIsolate();
+			stage = 'contextHook';
 
 			// Establish the execution context
 			await establishExecutionContext(
@@ -1723,7 +1733,9 @@ export class WorkflowExecute {
 			const e = error as unknown as ExecutionBaseError;
 
 			// Read before the start-node task below fills `runData`.
-			const failedBeforeStart = this.markFailedBeforeStart();
+			const failedBeforeStart = this.markFailedBeforeStart(
+				hasPolicyRefusalMarker(error) ? 'policy' : stage,
+			);
 
 			// Set the error that it can be saved correctly
 			const executionError: ExecutionBaseError = {
@@ -1755,7 +1767,7 @@ export class WorkflowExecute {
 					},
 					lastNodeExecuted: startItem.node.name,
 					error: executionError,
-					...(failedBeforeStart && { failedBeforeStart: true }),
+					...(failedBeforeStart && { failedBeforeStart }),
 				};
 			} else {
 				this.runExecutionData.resultData.error = executionError;

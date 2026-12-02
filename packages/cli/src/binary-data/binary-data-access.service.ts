@@ -11,11 +11,10 @@ import { EngineDataPlaneProxyService } from '@/services/engine-data-plane-proxy.
 
 /**
  * Workflow that a binary derives its access from. Normally the workflow of the
- * execution that owns the binary, looked up by execution id. The workflow is
- * named directly when no row can be looked up: a binary written before its
- * execution row exists names its workflow in the file path, and a binary of an
- * engine v2 execution, which has no row in the execution table, names it in
- * the file path or through the data plane.
+ * execution that owns the binary, looked up by execution id. A binary written
+ * before its execution row exists names its workflow in the file path. An
+ * engine v2 execution has no row in the execution table, so the data plane
+ * names its workflow.
  */
 type AccessSource =
 	| { type: 'execution'; executionId: string; workflowId?: string }
@@ -122,7 +121,9 @@ export class BinaryDataAccessService {
 	}
 
 	/**
-	 * The data plane supplies the workflow for an engine v2 execution.
+	 * An engine v2 execution has no row in the execution table, so the data plane
+	 * is asked which workflow the execution belongs to. Its steps are not needed.
+	 * No data plane, or no such execution, means no access.
 	 */
 	private async resolveEngineV2Execution(
 		executionId: ExecutionIdV2,

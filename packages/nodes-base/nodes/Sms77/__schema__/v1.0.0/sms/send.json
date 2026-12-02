@@ -1,41 +1,50 @@
 {
-    "type": "object",
-    "properties": {
-        "debug": {
-            "type": "string"
-        },
-        "messages": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "label": {
-                        "type": "null"
-                    },
-                    "parts": {
-                        "type": "integer"
-                    },
-                    "recipient": {
-                        "type": "string"
-                    },
-                    "sender": {
-                        "type": "string"
-                    },
-                    "success": {
-                        "type": "boolean"
-                    },
-                    "udh": {
-                        "type": "null"
-                    }
-                }
-            }
-        },
-        "sms_type": {
-            "type": "string"
-        },
-        "success": {
-            "type": "string"
-        }
-    },
-    "version": 5
+	"type": "object",
+	"properties": {
+		"debug": {
+			"type": "string"
+		},
+		"messages": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"encoding": {
+						"type": "string"
+					},
+					"is_binary": {
+						"type": "boolean"
+					},
+					"label": {
+						"type": "null"
+					},
+					"parts": {
+						"type": "integer"
+					},
+					"recipient": {
+						"type": "string"
+					},
+					"sender": {
+						"type": "string"
+					},
+					"success": {
+						"type": "boolean"
+					},
+					"text": {
+						"type": "string"
+					},
+					"udh": {
+						"type": "null"
+					}
+				}
+			}
+		},
+		"sms_type": {
+			"type": "string"
+		},
+		"success": {
+			"type": "string"
+		}
+	},
+	"version": 6
 }

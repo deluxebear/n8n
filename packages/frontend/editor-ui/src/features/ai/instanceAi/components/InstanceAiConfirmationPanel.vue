@@ -20,8 +20,10 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import { useTelemetry } from '@n8n/composables/useTelemetry';
 import { useThread, type PendingConfirmationItem } from '../instanceAi.store';
 import { usePushConnectionStore } from '@/app/stores/pushConnection.store';
+import { isCloudBrowserResourceDecision } from '../cloudBrowserAgents';
 import { isPendingItemFloating } from '../confirmationKinds';
 import ApprovalAskReason from '@/features/ai/shared/components/ApprovalAskReason.vue';
+import CloudBrowserResourceDecision from './CloudBrowserResourceDecision.vue';
 import { formatApprovalDetails, formatApprovalTitle } from '../approvalDetails';
 import {
 	approvalInputs,
@@ -150,6 +152,7 @@ function buildApprovalTitle(item: PendingConfirmationItem): string {
 		toolName: item.toolCall.toolName,
 		args: item.toolCall.args,
 		resourceName: item.toolCall.confirmation.resourceName,
+		approvalDetails: item.toolCall.confirmation.approvalDetails,
 	});
 }
 
@@ -601,6 +604,21 @@ function handleQuestionsSubmit(conf: InstanceAiConfirmation, answers: QuestionAn
 				:severity="chunk.item.toolCall.confirmation.severity"
 				:ask-reason="chunk.item.toolCall.confirmation.askReason"
 				@decide="handleDomainDecision(chunk.item.toolCall.confirmation, $event)"
+			/>
+
+			<CloudBrowserResourceDecision
+				v-else-if="
+					isCloudBrowserResourceDecision(chunk.item) &&
+					chunk.item.toolCall.confirmation.resourceDecision
+				"
+				:key="'floating-' + chunk.item.toolCall.confirmation.requestId"
+				data-test-id="instance-ai-confirmation-panel"
+				:request-id="chunk.item.toolCall.confirmation.requestId"
+				:kind="chunk.item.toolCall.confirmation.resourceDecision.kind"
+				:resource="chunk.item.toolCall.confirmation.resourceDecision.resource"
+				:description="chunk.item.toolCall.confirmation.resourceDecision.description"
+				:options="chunk.item.toolCall.confirmation.resourceDecision.options"
+				:task-title="chunk.item.agentNode.title ?? ''"
 			/>
 
 			<N8nApprovalCard

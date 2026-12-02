@@ -1,15 +1,18 @@
 {
-    "type": "object",
-    "properties": {
-        "client_id": {
-            "type": "integer"
-        },
-        "id": {
-            "type": "integer"
-        },
-        "name": {
-            "type": "string"
-        }
-    },
-    "version": 1
+	"type": "object",
+	"properties": {
+		"client_id": {
+			"type": "integer"
+		},
+		"id": {
+			"type": "integer"
+		},
+		"name": {
+			"type": "string"
+		},
+		"phonenumber": {
+			"type": "string"
+		}
+	},
+	"version": 2
 }

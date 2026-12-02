@@ -141,6 +141,88 @@ describe('useRemoteProjectSearch', () => {
 			type: 'personal',
 		});
 	});
+
+	it('asks for service accounts only when the caller opts in', async () => {
+		const store = useProjectsStore();
+		const spy = vi
+			.spyOn(store, 'searchShareableProjects')
+			.mockResolvedValue({ count: 0, data: [] });
+
+		const search = useRemoteProjectSearch({ includeServiceAccounts: true });
+		await search('bot');
+
+		expect(spy).toHaveBeenCalledWith({
+			search: 'bot',
+			take: DEFAULT_PROJECT_SEARCH_PAGE_SIZE,
+			includeServiceAccounts: true,
+		});
+	});
+});
+
+describe('isSelfHealingEnabled', () => {
+	beforeEach(() => {
+		setActivePinia(createPinia());
+	});
+
+	const cases = [
+		{ setting: false, cloudManaged: false, flag: true, plan: 'Community', expected: false },
+		{ setting: false, cloudManaged: false, flag: true, plan: 'Enterprise', expected: false },
+		{ setting: false, cloudManaged: true, flag: true, plan: 'Community', expected: false },
+		{ setting: false, cloudManaged: true, flag: true, plan: 'Enterprise', expected: false },
+		{ setting: true, cloudManaged: false, flag: false, plan: 'Community', expected: true },
+		{ setting: true, cloudManaged: false, flag: true, plan: 'Enterprise', expected: false },
+		{ setting: true, cloudManaged: false, flag: false, plan: 'Enterprise', expected: false },
+		{ setting: true, cloudManaged: true, flag: false, plan: 'Community', expected: false },
+		{ setting: true, cloudManaged: true, flag: undefined, plan: 'Community', expected: false },
+		{ setting: true, cloudManaged: true, flag: true, plan: 'Community', expected: true },
+		{ setting: true, cloudManaged: true, flag: false, plan: 'Enterprise', expected: false },
+		{ setting: true, cloudManaged: true, flag: undefined, plan: 'Enterprise', expected: false },
+		{ setting: true, cloudManaged: true, flag: true, plan: 'Enterprise', expected: true },
+		{
+			setting: true,
+			cloudManaged: false,
+			flag: false,
+			plan: 'Community',
+			assistantEnabled: false,
+			expected: true,
+		},
+		{
+			setting: true,
+			cloudManaged: false,
+			flag: false,
+			plan: 'Community',
+			setupCompleted: false,
+			expected: true,
+		},
+		{
+			setting: true,
+			cloudManaged: true,
+			flag: true,
+			plan: 'Community',
+			assistantEnabled: false,
+			expected: true,
+		},
+	] as const;
+
+	it.each(cases.map((testCase) => ({ assistantEnabled: true, setupCompleted: true, ...testCase })))(
+		'returns $expected for setting $setting, assistant $assistantEnabled, setup $setupCompleted, Cloud $cloudManaged, flag $flag, plan $plan',
+		({ setting, assistantEnabled, setupCompleted, cloudManaged, flag, plan, expected }) => {
+			const settingsStore = useSettingsStore();
+			settingsStore.moduleSettings = {
+				'instance-ai': {
+					workflowSuggestionsEnabled: setting,
+					enabled: assistantEnabled,
+					setupCompleted,
+					cloudManaged,
+				},
+			} as typeof settingsStore.moduleSettings;
+			settingsStore.settings.license = { planName: plan } as typeof settingsStore.settings.license;
+			// An undefined flag means that PostHog gave no answer.
+			if (flag !== undefined) usePostHog().overrides[SELF_HEALING_FLAG] = { value: flag };
+
+			expect(isSelfHealingEnabled()).toBe(expected);
+		},
+	);
 });
 
 describe('isSelfHealingEnabled', () => {

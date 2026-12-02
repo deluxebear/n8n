@@ -468,6 +468,7 @@ export const getBinaryHelperFunctions = (
 			grantBinaryData(stored, additionalData, runExecutionData);
 			return stored;
 		},
+		// oxlint-disable-next-line typescript/no-deprecated -- Keep the upgrade error for nodes that call the removed helper.
 		copyBinaryFile: async () => {
 			throw new UserError('`copyBinaryFile` has been removed. Please upgrade this node.');
 		},

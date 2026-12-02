@@ -1,5 +1,4 @@
-import { type ExecutionRepository, type User } from '@n8n/db';
-import { Container } from '@n8n/di';
+import { type User } from '@n8n/db';
 import { ensureError } from '@n8n/utils/errors/ensure-error';
 import type { IPinData, IRunData, IRunExecutionData, ITaskDataConnections } from 'n8n-workflow';
 import { jsonStringify, replaceCircularReferences } from 'n8n-workflow';
@@ -10,9 +9,8 @@ import { WorkflowAccessError } from '../mcp.errors';
 import type { ToolDefinition, UserCalledMCPToolEventPayload } from '../mcp.types';
 import { getMcpWorkflow } from './workflow-validation.utils';
 
-import { ExecutionPersistence } from '@/executions/execution-persistence';
-import type { ExecutionRedactionServiceProxy } from '@n8n/backend-services';
-import type { Telemetry } from '@/telemetry';
+import type { ExecutionRedactionServiceProxy, TelemetryProxy } from '@n8n/backend-services';
+import type { ExecutionService } from '@/executions/execution.service';
 import type { WorkflowFinderService } from '@/workflows/workflow-finder.service';
 
 const inputSchema = z.object({
@@ -71,9 +69,9 @@ const outputSchema = {
 
 export const createGetExecutionTool = (
 	user: User,
-	executionRepository: ExecutionRepository,
+	executionService: ExecutionService,
 	workflowFinderService: WorkflowFinderService,
-	telemetry: Telemetry,
+	telemetry: TelemetryProxy,
 	executionRedactionServiceProxy: ExecutionRedactionServiceProxy,
 	/** `EXECUTIONS_DATA_MAX_DISPLAY_SIZE`: larger execution data is not loaded. `0` disables the limit. */
 	maxDataSizeBytes: number,
@@ -113,41 +111,36 @@ export const createGetExecutionTool = (
 				workflowFinderService,
 			);
 
-			// Use lightweight metadata query when data isn't needed;
-			// split into branches so TypeScript can narrow each return type.
-			let execution;
-			let executionData: IRunExecutionData | null | undefined;
-			let dataTooLargeToDisplay = false;
-			if (includeData) {
-				const fullExecution = await Container.get(ExecutionPersistence).findOneInWorkflows(
-					executionId,
-					[workflowId],
-					{ includeAnnotation: false, maxDataSizeBytes },
-				);
+			// This tool defaults to metadata only, both stores to the opposite.
+			const withData = includeData === true;
 
-				// The loader skips data above `maxDataSizeBytes` and returns empty run data.
-				dataTooLargeToDisplay =
-					fullExecution !== undefined &&
-					'dataTooLargeToDisplay' in fullExecution &&
-					fullExecution.dataTooLargeToDisplay === true;
-				if (fullExecution && 'data' in fullExecution && !dataTooLargeToDisplay) {
-					// Redacts in place, modifying fullExecution internally
-					await executionRedactionServiceProxy.processExecution(fullExecution, { user });
-					executionData = fullExecution.data;
-				} else {
-					executionData = null;
-				}
-
-				execution = fullExecution;
-			} else {
-				execution = await executionRepository.findIfAccessible(executionId, [workflowId]);
-			}
+			// The id shape decides the store, so an engine v2 id resolves too.
+			const execution = await executionService.findOneAcrossEngines(executionId, [workflowId], {
+				includeData: withData,
+				includeAnnotation: false,
+				...(withData && { maxDataSizeBytes }),
+			});
 
 			if (!execution) {
 				throw new WorkflowAccessError(
 					`Execution '${executionId}' not found for workflow '${workflowId}'`,
 					'execution_not_found',
 				);
+			}
+
+			// `undefined` omits `data` from the output; `null` reports it as empty.
+			let executionData: IRunExecutionData | null | undefined;
+			// The loader skips data above `maxDataSizeBytes` and returns empty run data.
+			const dataTooLargeToDisplay =
+				'dataTooLargeToDisplay' in execution && execution.dataTooLargeToDisplay === true;
+			if (withData) {
+				if ('data' in execution && !dataTooLargeToDisplay) {
+					// Redacts in place, modifying execution internally
+					await executionRedactionServiceProxy.processExecution(execution, { user });
+					executionData = execution.data;
+				} else {
+					executionData = null;
+				}
 			}
 
 			const executionMeta = {

@@ -1,13 +1,16 @@
 {
 	"type": "object",
 	"properties": {
-		"object": {
-			"type": "string"
-		},
 		"id": {
 			"type": "string"
 		},
 		"markdown": {
+			"type": "string"
+		},
+		"object": {
+			"type": "string"
+		},
+		"request_id": {
 			"type": "string"
 		},
 		"truncated": {
@@ -18,10 +21,7 @@
 			"items": {
 				"type": "string"
 			}
-		},
-		"request_id": {
-			"type": "string"
 		}
 	},
-	"version": 1
+	"version": 2
 }

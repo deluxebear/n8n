@@ -112,6 +112,22 @@ describe('WorkflowPublicationOutboxRepository', () => {
 		expect(await retryStateRepository.findOneBy({ workflowId: workflow.id })).toBeNull();
 	});
 
+	it('finds no due retry while the in-flight records fill the limit', async () => {
+		for (const workflow of [await createActiveWorkflow(), await createActiveWorkflow()]) {
+			await retryStateRepository.scheduleRetry(workflow.id, workflow.versionId);
+		}
+		await retryStateRepository
+			.createQueryBuilder()
+			.update()
+			.set({ updatedAt: new Date('2000-01-01T00:00:00.000Z') })
+			.execute();
+		for (const workflow of [await createActiveWorkflow(), await createActiveWorkflow()]) {
+			await repository.enqueue(workflow.id, workflow.versionId, 'publish');
+		}
+
+		expect(await repository.findRetryDueWorkflowIds(2)).toEqual([]);
+	});
+
 	it('supersedes an existing pending record when re-enqueued for the same workflow', async () => {
 		await repository.enqueue('wf-1', 'v-1', 'publish');
 		await repository.enqueue('wf-1', 'v-2', 'publish');
@@ -144,6 +160,16 @@ describe('WorkflowPublicationOutboxRepository', () => {
 			const claimed = await repository.claimNextPendingRecord();
 			expect(claimed?.workflowId).toBe(workflow.id);
 			expect(claimed?.reason).toBe('publish');
+		});
+
+		it('keeps the transfer reason of a pending record when a user publish lands on it', async () => {
+			const workflow = await createActiveWorkflow();
+			await repository.enqueueByWorkflowIds([workflow.id], 'transfer');
+
+			await repository.enqueue(workflow.id, 'v-new', 'publish');
+
+			const claimed = await repository.claimNextPendingRecord();
+			expect(claimed).toMatchObject({ reason: 'transfer', publishedVersionId: 'v-new' });
 		});
 
 		it('keeps a pending record untouched when the reconciler re-enqueues over it', async () => {
@@ -634,6 +660,42 @@ describe('WorkflowPublicationOutboxRepository', () => {
 			expect(pending).toHaveLength(1);
 			expect(pending[0].publishedVersionId).toBe('v-concurrent');
 		});
+
+		const PENDING_REASONS_A_TRANSFER_REPLACES = ['publish', 'reconcile'] as const;
+		const PENDING_REASONS_A_TRANSFER_KEEPS = ['startup', 'leadership-takeover'] as const;
+
+		const pendingOf = async (workflowId: string) =>
+			(await repository.find({ where: { workflowId, status: 'pending' } })).map(
+				({ reason, publishedVersionId }) => ({ reason, publishedVersionId }),
+			);
+
+		it.each(PENDING_REASONS_A_TRANSFER_REPLACES)(
+			'turns a pending %s record into a transfer and keeps its version',
+			async (reason) => {
+				const workflow = await createActiveWorkflow();
+				await repository.enqueue(workflow.id, 'v-concurrent', reason);
+
+				await repository.enqueueByWorkflowIds([workflow.id], 'transfer');
+
+				expect(await pendingOf(workflow.id)).toEqual([
+					{ reason: 'transfer', publishedVersionId: 'v-concurrent' },
+				]);
+			},
+		);
+
+		it.each(PENDING_REASONS_A_TRANSFER_KEEPS)(
+			'keeps a pending %s record unchanged on a transfer',
+			async (reason) => {
+				const workflow = await createActiveWorkflow();
+				await repository.enqueue(workflow.id, 'v-concurrent', reason);
+
+				await repository.enqueueByWorkflowIds([workflow.id], 'transfer');
+
+				expect(await pendingOf(workflow.id)).toEqual([
+					{ reason, publishedVersionId: 'v-concurrent' },
+				]);
+			},
+		);
 
 		it('is a no-op for an empty list', async () => {
 			await createActiveWorkflow();

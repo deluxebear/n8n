@@ -40,6 +40,7 @@ export function getServiceProviderInstance(
 			// by default. samlify still requires a valid signature on the response or the assertion.
 			wantMessageSigned: false,
 			signatureConfig: prefs.signatureConfig,
+			// oxlint-disable-next-line typescript/no-deprecated -- Preserve the configured default RelayState for existing SAML setups.
 			relayState: prefs.relayState,
 			replayCache: Container.get(SamlAssertionIdCache),
 			nameIDFormat: ['urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress'],

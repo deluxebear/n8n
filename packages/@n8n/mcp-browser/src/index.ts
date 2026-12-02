@@ -25,6 +25,7 @@ export type {
 	ConnectionState,
 	CreateCredentialPayload,
 	ElementTarget,
+	PageChangeDetails,
 	PageInfo,
 	ResolvedConfig,
 	SecretsBuffer,
