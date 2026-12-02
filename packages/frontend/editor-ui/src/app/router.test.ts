@@ -170,6 +170,54 @@ describe('router', () => {
 		20000,
 	);
 
+	test.each<[string, RouteRecordName, boolean, boolean]>([
+		['/settings/ai', VIEWS.WORKFLOWS, false, false],
+		['/settings/ai', VIEWS.AI_SETTINGS, true, false],
+		// The page also governs AI Builder data sharing, so the Builder alone must reach it.
+		['/settings/ai', VIEWS.AI_SETTINGS, false, true],
+	])(
+		'should resolve %s to %s when assistant is %s and builder is %s',
+		async (path, name, assistantEnabled, builderEnabled) => {
+			const rbacStore = useRBACStore();
+			rbacStore.setGlobalScopes(['aiAssistant:manage']);
+
+			settingsStore.settings.aiAssistant = {
+				enabled: assistantEnabled,
+				setup: assistantEnabled,
+				cloudUbbEnabled: false,
+			};
+			settingsStore.settings.aiBuilder = { enabled: builderEnabled, setup: builderEnabled };
+
+			await router.push(path);
+			expect(router.currentRoute.value.name).toBe(name);
+		},
+		20000,
+	);
+
+	test.each<[string, boolean, Scope[], RouteRecordName]>([
+		['without permission', true, [], VIEWS.WORKFLOWS],
+		['with reviews off', false, ['securitySettings:manage'], VIEWS.SECURITY_SETTINGS],
+		[
+			'with reviews on',
+			true,
+			['securitySettings:manage'],
+			VIEWS.SECURITY_WORKFLOW_REVIEW_INSTANCE_SETTINGS,
+		],
+	])(
+		'should resolve the workflow review project settings %s',
+		async (_case, reviewsEnabled, scopes, name) => {
+			const rbacStore = useRBACStore();
+
+			settingsStore.settings.enterprise.workflowReviews = true;
+			settingsStore.setWorkflowReviewsPolicy({ enabled: reviewsEnabled, alwaysRequired: false });
+			rbacStore.setGlobalScopes(scopes);
+
+			await router.push('/settings/security/workflow-reviews/project-requirements');
+			expect(router.currentRoute.value.name).toBe(name);
+		},
+		20000,
+	);
+
 	test.each<[string, RouteRecordName, Scope[]]>([
 		['/settings/resolvers', VIEWS.WORKFLOWS, []],
 		[

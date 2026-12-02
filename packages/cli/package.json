@@ -1,6 +1,7 @@
 {
   "name": "n8n",
-  "version": "2.50.5",
+  "version": "3.4.1",
+  "private": true,
   "description": "n8n Workflow Automation Tool",
   "main": "dist/index",
   "types": "dist/index.d.ts",
@@ -167,6 +168,7 @@
     "@n8n/backend-module-apps": "workspace:*",
     "@n8n/backend-module-code-sandbox": "workspace:*",
     "@n8n/backend-module-data-table": "workspace:*",
+    "@n8n/backend-module-durable-leases": "workspace:*",
     "@n8n/backend-module-execution-ledger": "workspace:*",
     "@n8n/backend-module-execution-limits": "workspace:*",
     "@n8n/backend-module-insights": "workspace:*",

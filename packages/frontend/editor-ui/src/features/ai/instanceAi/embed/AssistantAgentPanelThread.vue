@@ -259,8 +259,8 @@ watch(
 
 const interactionExtensions = [
 	assistantConfirmationExtension,
-	assistantAnsweredQuestionsExtension,
 	assistantAutoApprovalExtension,
+	assistantAnsweredQuestionsExtension,
 	assistantPreferenceCardExtension,
 	assistantSharedFilesExtension,
 	provideAssistantArtifactCards(thread),

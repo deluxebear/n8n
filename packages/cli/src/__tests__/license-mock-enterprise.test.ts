@@ -42,7 +42,6 @@ describe('EnterpriseLicenseMocker', () => {
 		expect(state.isLicensed(LICENSE_FEATURES.SHOW_NON_PROD_BANNER)).toBe(false);
 		expect(state.isLicensed(LICENSE_FEATURES.API_DISABLED)).toBe(false);
 		expect(state.isAiAssistantLicensed()).toBe(false);
-		expect(state.isAskAiLicensed()).toBe(false);
 		expect(state.getValue('planName')).toBe('Enterprise (Mocked)');
 	});
 

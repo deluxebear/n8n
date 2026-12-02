@@ -154,7 +154,7 @@ export class WorkflowExecutionService {
 
 	/**
 	 * Starts an execution for polled items, committing its row in the same transaction
-	 * as the poll's cursor advance so neither can exist without the other.
+	 * as the poll's cursor advance. A refused run advances the cursor alone, unless the poll is bounded.
 	 */
 	async runPolledWorkflow(
 		workflowData: IWorkflowBase,
@@ -166,6 +166,7 @@ export class WorkflowExecutionService {
 		responsePromise?: IDeferredPromise<IExecuteResponsePromiseData>,
 		fence?: PollLeaseFence,
 		callerAwaitsOutcome: IWorkflowExecutionDataProcess['callerAwaitsOutcome'] = 'none',
+		pollIsBounded = false,
 	): Promise<string | undefined> {
 		const binaryDataAccess =
 			workflowData.settings?.engineType === 'v2'
@@ -233,10 +234,26 @@ export class WorkflowExecutionService {
 				this.logger.error('Blocked a polled execution before its row was committed', {
 					workflowId: workflowData.id,
 					nodeName: node.name,
+					pollIsBounded,
 					error: error.cause,
 				});
 
 				responsePromise?.reject(error.cause);
+
+				if (!pollIsBounded) {
+					const committed = await this.pollCursorService.commitCursorOnly({
+						workflowId: workflowData.id,
+						nodeId: node.id,
+						cursor,
+						fence,
+					});
+					if (!committed) {
+						this.logger.warn(
+							'Poll cursor commit skipped after a blocked execution: the poll no longer holds its lease',
+							{ workflowId: workflowData.id, nodeId: node.id, nodeName: node.name },
+						);
+					}
+				}
 
 				return undefined;
 			}
@@ -573,10 +590,6 @@ export class WorkflowExecutionService {
 				? await this.executionContextService.buildManualExecutionCredentials(n8nAuthCookie)
 				: undefined;
 
-			const offloadingManualExecutionsInQueueMode =
-				this.globalConfig.executions.mode === 'queue' &&
-				process.env.OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS === 'true';
-
 			/**
 			 * Historically, manual executions in scaling mode ran in the main process,
 			 * so some execution details were never persisted in the database.
@@ -584,7 +597,7 @@ export class WorkflowExecutionService {
 			 * Currently, manual executions in scaling mode are offloaded to workers,
 			 * so we persist all details to give workers full access to them.
 			 */
-			if (data.executionMode === 'manual' && offloadingManualExecutionsInQueueMode) {
+			if (data.executionMode === 'manual' && this.globalConfig.executions.mode === 'queue') {
 				data.executionData = createRunExecutionData({
 					binaryDataAccess: data.binaryDataAccess,
 					startData: {

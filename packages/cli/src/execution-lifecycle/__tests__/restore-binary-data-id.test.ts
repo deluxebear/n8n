@@ -371,8 +371,6 @@ describe('assignDatabaseFilesToExecution', () => {
 
 describe('on default mode', () => {
 	it('should do nothing', async () => {
-		Container.get(BinaryDataConfig).mode = 'default';
-
 		const executionId = '999';
 
 		const run = toIRun({

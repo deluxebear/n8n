@@ -37,11 +37,17 @@ describe('eligibleModules', () => {
 		const eligible = Container.get(ModuleRegistry).eligibleModules;
 		expect(eligible).not.toContain('engine-v2');
 		expect(eligible).not.toContain('execution-ledger');
+		expect(eligible).not.toContain('durable-leases');
 	});
 
 	it('should include execution-ledger when N8N_ENABLED_MODULES names it', () => {
 		process.env.N8N_ENABLED_MODULES = 'execution-ledger';
 		expect(Container.get(ModuleRegistry).eligibleModules).toContain('execution-ledger');
+	});
+
+	it('should include durable-leases when N8N_ENABLED_MODULES names it', () => {
+		process.env.N8N_ENABLED_MODULES = 'durable-leases';
+		expect(Container.get(ModuleRegistry).eligibleModules).toContain('durable-leases');
 	});
 
 	it('should include policy-infrastructure by default', () => {
@@ -62,6 +68,15 @@ describe('eligibleModules', () => {
 	it('should allow opting out of policy-infrastructure via env var', () => {
 		process.env.N8N_DISABLED_MODULES = 'policy-infrastructure';
 		expect(Container.get(ModuleRegistry).eligibleModules).not.toContain('policy-infrastructure');
+	});
+
+	it('should not include the deprecated chat-hub module by default', () => {
+		expect(Container.get(ModuleRegistry).eligibleModules).not.toContain('chat-hub');
+	});
+
+	it('should allow opting back into chat-hub via env var', () => {
+		process.env.N8N_ENABLED_MODULES = 'chat-hub';
+		expect(Container.get(ModuleRegistry).eligibleModules).toContain('chat-hub');
 	});
 
 	it.each([
@@ -150,7 +165,6 @@ describe('eligibleModules', () => {
 			'breaking-changes',
 			'source-control',
 			'dynamic-credentials',
-			'chat-hub',
 			'sso-oidc',
 			'sso-saml',
 			'log-streaming',
@@ -199,7 +213,6 @@ describe('eligibleModules', () => {
 			'breaking-changes',
 			'source-control',
 			'dynamic-credentials',
-			'chat-hub',
 			'sso-oidc',
 			'sso-saml',
 			'log-streaming',

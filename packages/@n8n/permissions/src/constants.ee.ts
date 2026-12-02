@@ -59,11 +59,11 @@ export const RESOURCES = {
 	securitySettings: ['manage'] as const,
 	sourceControl: ['pull', 'push', 'manage', 'read'] as const,
 	promotions: [
-		...DEFAULT_OPERATIONS,
-		'discover',
-		'connect',
+		'manageProviders',
+		'readProviders',
+		'manageEnvironments',
+		'readEnvironments',
 		'promote',
-		'manageProjects',
 		'apply',
 		'readReviews',
 		'approveReviews',
@@ -168,11 +168,11 @@ export const API_KEY_RESOURCES = {
 	eventBusDestination: ['test', 'create', 'read', 'update', 'delete', 'list'] as const,
 	sourceControl: ['pull', 'push', 'read'] as const,
 	promotions: [
-		...DEFAULT_OPERATIONS,
-		'discover',
-		'connect',
+		'manageProviders',
+		'readProviders',
+		'manageEnvironments',
+		'readEnvironments',
 		'promote',
-		'manageProjects',
 		'apply',
 	] as const,
 	workflowTags: ['update', 'list'] as const,
@@ -216,24 +216,4 @@ export const PERSONAL_SPACE_PUBLISHING_SETTING = {
 export const PERSONAL_SPACE_SHARING_SETTING = {
 	key: 'security.personalSpaceSharing',
 	scopes: ['workflow:share', 'credential:share'],
-};
-
-export const EXTERNAL_SECRETS_SYSTEM_ROLES_ENABLED_SETTING = {
-	key: 'externalSecrets.systemRolesEnabled',
-	roleScopeMap: {
-		[PROJECT_ADMIN_ROLE_SLUG]: [
-			'externalSecretsProvider:create',
-			'externalSecretsProvider:read',
-			'externalSecretsProvider:update',
-			'externalSecretsProvider:delete',
-			'externalSecretsProvider:list',
-			'externalSecretsProvider:sync',
-			'externalSecret:list',
-		],
-		[PROJECT_EDITOR_ROLE_SLUG]: [
-			'externalSecretsProvider:read',
-			'externalSecretsProvider:list',
-			'externalSecret:list',
-		],
-	} as Record<string, string[]>,
 };
