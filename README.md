@@ -1,3 +1,6 @@
+> [!WARNING]
+> The n8n npm package is deprecated since v3. This 2.x line only receives security fixes. Run n8n with the official Docker image instead: https://docs.n8n.io/deploy/host-n8n
+
 ![横幅图片](https://raw.githubusercontent.com/n8n-io/n8n/master/assets/readme-banner.jpg)
 
 # n8n —— AI 智能体与工作流自动化平台

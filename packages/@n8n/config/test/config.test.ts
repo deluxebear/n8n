@@ -727,7 +727,7 @@ describe('GlobalConfig', () => {
 		},
 		expressionEngine: {
 			engine: 'vm',
-			frontendEngine: 'legacy',
+			frontendEngine: 'quickjs',
 			poolSize: 1,
 			maxCodeCacheSize: 1024,
 			bridgeTimeout: 5000,
@@ -762,6 +762,7 @@ describe('GlobalConfig', () => {
 			mfaEnforcedEnabled: false,
 			personalSpacePublishingEnabled: true,
 			personalSpaceSharingEnabled: true,
+			dataRedactionEnforcementScope: 'none',
 			samlMetadata: '',
 			samlMetadataUrl: '',
 			samlLoginEnabled: false,

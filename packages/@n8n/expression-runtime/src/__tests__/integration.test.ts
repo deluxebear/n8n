@@ -1064,7 +1064,7 @@ describe(`Integration: ExpressionEvaluator (${engineName})`, () => {
 	});
 
 	describe('returned Error fields', () => {
-		it.each(['detail', 'toJSON'])(
+		it.each(['detail', 'toJSON', 'cause'])(
 			'should return the original Error when a hidden %s getter throws',
 			async (key) => {
 				const bridge = createBridge();
@@ -1865,11 +1865,14 @@ describe(`Integration: ${engineName} error handling`, () => {
 			maxCodeCacheSize: 64,
 		});
 		const caller = {};
-		const data = { $json: { list: Array.from({ length: 200_000 }, () => 1) } };
+		// An explicit spreadability flag makes V8 use the generic concat path.
+		// Keep the input below the 16 MB limit on that path.
+		const length = 100_000;
+		const data = { $json: { list: Array.from({ length }, () => 1) } };
 		await evaluator.initialize();
 		await evaluator.acquire(caller);
 		try {
-			expect(evaluator.evaluate(expression, data, caller)).toBe(400_000);
+			expect(evaluator.evaluate(expression, data, caller)).toBe(length * 2);
 		} finally {
 			await evaluator.release(caller);
 			await evaluator.dispose();
