@@ -6,7 +6,6 @@
  * after the user submits answers via the questions wizard.
  * Styled to match the AI builder's UserAnswersMessage.
  */
-import { N8nText } from '@n8n/design-system';
 import { useI18n } from '@n8n/i18n';
 
 import { getAskedQuestions } from '@/features/ai/instanceAi/assistantAgent/assistantAnsweredQuestions';

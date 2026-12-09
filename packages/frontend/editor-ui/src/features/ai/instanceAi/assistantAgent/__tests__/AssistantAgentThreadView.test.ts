@@ -18,6 +18,7 @@ import {
 	mergeClientContextPatches,
 	type AgentChatComposerAttachment,
 } from '@/features/agents/utils/composer-attachments';
+import type { AgentChatSend } from '@/features/agents/types'; // Experiment cleanup (162_onboarding_builds_prompt)
 import { EMPTY_ASSISTANT_MENTION_COUNTS } from '@/features/ai/assistant-at-mentions/assistantAtMentions.types';
 import type { ChatMessage } from '@/features/ai/shared/agentsChat/types';
 
@@ -28,6 +29,7 @@ import { INSTANCE_AI_THREAD_SESSION_VIEW, INSTANCE_AI_VIEW } from '../../constan
 import { useAssistantCreditsStore } from '../../assistantCredits.store';
 import { useInstanceAiStore } from '../../instanceAi.store';
 import { USER_TYPED_MESSAGE } from '../../prefills';
+import { createOnboardingPromptTracking } from '@/features/ai/instanceAi/onboardingPromptTelemetry'; // Experiment cleanup (162_onboarding_builds_prompt)
 
 import { createComponentRenderer } from '@/__tests__/render';
 import {
@@ -37,12 +39,16 @@ import {
 	type AgentToolStepLabeler,
 } from '@/features/agents/components/agentChatInjectionKeys';
 import { mockedStore } from '@/__tests__/utils';
-import { INSTANCE_AI_DRAFT_WORKFLOW_PREVIEW_EXPERIMENT } from '@/app/constants/experiments';
+import {
+	INSTANCE_AI_DRAFT_WORKFLOW_PREVIEW_EXPERIMENT,
+	INSTANCE_AI_SETUP_PANEL_EXPERIMENT,
+} from '@/app/constants/experiments';
 import { usePostHog } from '@/app/stores/posthog.store';
 
 import {
 	getPendingComposerDraft,
 	getPendingWorkflowAttachment,
+	readPendingFirstMessage,
 	stashPendingDraftAttachment,
 	stashPendingComposerDraft,
 	stashPendingFirstMessage,
@@ -211,6 +217,7 @@ vi.mock('@/features/agents/components/AgentChatPanel.vue', () => ({
 							slots['message-actions']?.({ message, executionId: message.executionId }),
 						]),
 					),
+					slots['empty-state']?.(),
 					slots['inline-offers']?.(),
 					slots['above-input']?.(),
 					slots['composer-attachments']?.(),
@@ -241,6 +248,15 @@ vi.mock('../../components/InstanceAiWorkflowPreview.vue', async () => {
 		}),
 	};
 });
+
+// The real setup panel reads the workflow and credential stores, and has its own tests.
+vi.mock('../../components/setupPanel/InstanceAiSetupPanel.vue', () => ({
+	default: defineComponent({
+		props: { workflowId: { type: String, required: true } },
+		setup: (props) => () =>
+			h('div', { 'data-test-id': 'setup-panel-stub', 'data-workflow-id': props.workflowId }),
+	}),
+}));
 
 // The real draft preview renders a canvas, which has its own tests.
 vi.mock('../../components/InstanceAiWorkflowDraftPreview.vue', () => ({
@@ -313,6 +329,43 @@ vi.mock('../../components/InstanceAiAppPreview.vue', () => ({
 	}),
 }));
 
+const { mcpServerPreviewProps } = vi.hoisted(() => ({
+	mcpServerPreviewProps: { current: undefined as Record<string, unknown> | undefined },
+}));
+vi.mock('../../components/InstanceAiMcpServerPreview.vue', () => ({
+	default: defineComponent({
+		inheritAttrs: false,
+		setup(_props, { attrs }) {
+			return () => {
+				mcpServerPreviewProps.current = { ...attrs };
+				return h('div', { 'data-test-id': 'mcp-server-preview-stub' });
+			};
+		},
+	}),
+}));
+vi.mock('../../components/InstanceAiMcpServerEmptyState.vue', () => ({
+	default: defineComponent({
+		props: { projectId: String, serverId: String },
+		emits: ['select'],
+		setup(props, { emit }) {
+			return () =>
+				h(
+					'button',
+					{
+						'data-test-id': 'mcp-server-empty-state-stub',
+						'data-server-id': props.serverId,
+						onClick: () =>
+							emit('select', {
+								text: 'Add the workflows that fit this server.',
+								prefillType: 'mcp_server_suggestion',
+							}),
+					},
+					'Suggestion',
+				);
+		},
+	}),
+}));
+
 // The real editor has its own tests. The stub keeps a local draft, so a remount loses it.
 vi.mock('../../components/InstanceAiSkillPreview.vue', () => ({
 	default: defineComponent({
@@ -367,21 +420,41 @@ vi.mock('../../components/InstanceAiPreviewTabBar.vue', () => ({
 	}),
 }));
 
-// The real menu reads the MCP and browser use stores, which have their own tests.
-vi.mock('../../components/InstanceAiInputMenu.vue', () => ({
-	default: defineComponent({
-		props: { disabled: { type: Boolean, default: false } },
-		emits: ['attachFiles'],
-		setup:
-			(props, { emit }) =>
-			() =>
-				h('button', {
-					'data-test-id': 'input-menu-attach',
-					disabled: props.disabled,
-					onClick: () => emit('attachFiles'),
-				}),
-	}),
-}));
+// The real menu reads the MCP and browser use stores, which have their own tests. Opening a
+// resource emits a fixed workflow, so the tests do not depend on the resource search.
+vi.mock('../../components/InstanceAiInputMenu.vue', async () => {
+	const { injectOpenResource } = await import('../../openResourceContext');
+	return {
+		default: defineComponent({
+			props: { disabled: { type: Boolean, default: false } },
+			emits: ['attachFiles'],
+			setup(props, { emit }) {
+				const openResource = injectOpenResource();
+				return () => [
+					h('button', {
+						'data-test-id': 'input-menu-attach',
+						disabled: props.disabled,
+						onClick: () => emit('attachFiles'),
+					}),
+					openResource?.isAvailable()
+						? h('button', {
+								'data-test-id': 'input-menu-open-resource',
+								'data-project-id': openResource.projectId(),
+								onClick: () =>
+									openResource.open({
+										type: 'workflow',
+										id: 'wf-picked',
+										name: 'Picked workflow',
+										icon: 'workflow',
+										projectId: openResource.projectId(),
+									}),
+							})
+						: null,
+				];
+			},
+		}),
+	};
+});
 
 // The real selector reads the settings store, which has its own tests.
 vi.mock('../../components/ApprovalModeSelector.vue', () => ({
@@ -910,10 +983,12 @@ describe('AssistantAgentThreadView', () => {
 		// The thread does not exist on the server before its first message.
 		expect(threadsStore.loadThread).not.toHaveBeenCalled();
 
+		chatMessages.value = [{ id: 'u1', role: 'user', content: 'Build a digest' }];
 		const onSessionCreated = panelProps.current.onSessionCreated as () => void;
 		onSessionCreated();
 
-		expect(threadsStore.loadThread).toHaveBeenCalledWith('thread-new');
+		// The sent text is the preview of the lists until the server has one.
+		expect(threadsStore.loadThread).toHaveBeenCalledWith('thread-new', 'Build a digest');
 	});
 
 	it('sends the first message of a new thread, with its references until the message is accepted', async () => {
@@ -947,6 +1022,65 @@ describe('AssistantAgentThreadView', () => {
 		expect(clientContext()).not.toHaveProperty('attachments');
 		expect(telemetryTrack).not.toHaveBeenCalled();
 	});
+
+	// Experiment cleanup (162_onboarding_builds_prompt)
+	it.each([false, true])(
+		'reports the accepted onboarding prompt once (manual retry: %s)',
+		async (retry) => {
+			const original = 'Build a digest';
+			const tracking = createOnboardingPromptTracking(original, 'build', () => true, {
+				track: telemetryTrack,
+			});
+			stashPendingAssistantAgentMessage({
+				threadId: 'thread-onboarding',
+				text: original,
+				files: [],
+				references: [],
+				authorship: { kind: 'prefill', prefillType: 'cloud_onboarding_build' },
+				onboardingPrompt: { tracking, mode: 'auto' },
+			});
+			renderView({ props: { threadId: 'thread-onboarding', projectId: 'project-1' } });
+			await flushPromises();
+
+			const beforeSend = panelProps.current['before-send'] as (message: AgentChatSend) => void;
+			const onAccepted = vi.fn<AgentChatSend['onAccepted']>();
+			const accepted = TELEMETRY_EVENT.INSTANCE_AI.ASSISTANT_ACCEPTED_ONBOARDING_PROMPT;
+			const payloads = () =>
+				telemetryTrack.mock.calls
+					.filter(([name]) => name === accepted)
+					.map(([, payload]) => payload);
+			beforeSend({
+				text: original,
+				isFirstMessage: true,
+				fromQueuedMessage: true,
+				onAccepted,
+			});
+			expect(onAccepted).toHaveBeenCalledOnce();
+			expect(payloads()).toEqual([]);
+			if (retry) {
+				onAccepted.mockClear();
+				beforeSend({ text: original + ' every Monday', isFirstMessage: true, onAccepted });
+				expect(onAccepted).toHaveBeenCalledOnce();
+				expect(payloads()).toEqual([]);
+			}
+			const [[admit]] = onAccepted.mock.calls;
+			admit();
+			admit();
+			onAccepted.mockClear();
+			beforeSend({ text: 'Thanks', isFirstMessage: false, onAccepted });
+			expect(onAccepted).not.toHaveBeenCalled();
+			expect(payloads()).toEqual([
+				{
+					onboarding_action: 'build',
+					variant: 'variant',
+					'$feature/162_onboarding_builds_prompt': 'variant',
+					submission_mode: retry ? 'manual' : 'auto',
+					prompt_change: retry ? 'edited' : 'unchanged',
+				},
+			]);
+		},
+	);
+	// EOF Experiment cleanup
 
 	it('reports who wrote each message on send, starting with the first message of the empty view', async () => {
 		const mentionCounts = { ...EMPTY_ASSISTANT_MENTION_COUNTS, workflow: 1, total: 1 };
@@ -1107,6 +1241,28 @@ describe('AssistantAgentThreadView', () => {
 		await flushPromises();
 
 		expect(appPreviewProps.current?.['refresh-key']).toBe(Number(firstKey) + 1);
+	});
+
+	it('shows the setup panel for the workflow that the agent announced', async () => {
+		mockedStore(usePostHog).getVariant.mockImplementation((name) =>
+			name === INSTANCE_AI_SETUP_PANEL_EXPERIMENT.name
+				? INSTANCE_AI_SETUP_PANEL_EXPERIMENT.variant
+				: undefined,
+		);
+		const payload = { workflowId: 'wf-1', items: [] };
+		chatMessages.value = [
+			{
+				id: 'a-1',
+				role: 'assistant',
+				content: '',
+				hostEvents: [{ id: 'e', name: 'setup-items', payload }],
+			},
+		];
+		const { findByTestId } = renderView({
+			props: { threadId: 'thread-1', projectId: 'project-1' },
+		});
+
+		expect(await findByTestId('setup-panel-stub')).toHaveAttribute('data-workflow-id', 'wf-1');
 	});
 
 	describe('credits and limited mode', () => {
@@ -1338,6 +1494,74 @@ describe('AssistantAgentThreadView', () => {
 			});
 		});
 
+		it('opens a custom MCP server tab for a server launch subject and sends the subject until session creation', async () => {
+			mcpServerPreviewProps.current = undefined;
+			const SERVER_ID = '0190a5d2-6f4b-7c3e-8a1d-2b3c4d5e6f71';
+			stashAssistantAgentLaunch('thread-new', {
+				projectId: 'project-1',
+				source: 'mcp_server_page',
+				origin: 'internal',
+				subject: {
+					type: 'mcpServer',
+					id: SERVER_ID,
+					projectId: 'project-1',
+					name: 'Marketing tools',
+				},
+			});
+
+			const { getByTestId } = renderView({
+				props: { threadId: 'thread-new', projectId: 'project-1' },
+			});
+			await flushPromises();
+
+			expect(getByTestId('assistant-agent-preview-panel')).toBeVisible();
+			expect(mcpServerPreviewProps.current).toMatchObject({
+				'project-id': 'project-1',
+				'server-id': SERVER_ID,
+			});
+			expect(clientContext()).toMatchObject({
+				subject: {
+					type: 'mcpServer',
+					id: SERVER_ID,
+					projectId: 'project-1',
+					name: 'Marketing tools',
+				},
+			});
+		});
+
+		it('puts the MCP server suggestion into the composer and sends its prefill type', async () => {
+			stashAssistantAgentLaunch('thread-new', {
+				projectId: 'project-1',
+				source: 'mcp_server_page',
+				origin: 'internal',
+				subject: {
+					type: 'mcpServer',
+					id: '0190a5d2-6f4b-7c3e-8a1d-2b3c4d5e6f71',
+					projectId: 'project-1',
+					name: 'Marketing tools',
+				},
+			});
+
+			const { getByTestId } = renderView({
+				props: { threadId: 'thread-new', projectId: 'project-1' },
+			});
+			await flushPromises();
+			await userEvent.click(getByTestId('mcp-server-empty-state-stub'));
+
+			expect(setDraft).toHaveBeenCalledWith('Add the workflows that fit this server.');
+			expect(focusInput).toHaveBeenCalled();
+			const onMessageSending = panelProps.current.onMessageSending as (payload: unknown) => void;
+			onMessageSending({
+				text: 'Add the workflows that fit this server.',
+				files: [],
+				isFirstMessage: true,
+			});
+			expect(telemetryTrack).toHaveBeenCalledWith(
+				TELEMETRY_EVENT.INSTANCE_AI.USER_SENT_BUILDER_MESSAGE,
+				expect.objectContaining({ prefill_type: 'mcp_server_suggestion', prompt_modified: false }),
+			);
+		});
+
 		it('opens the app from the URL among the apps of the thread metadata', async () => {
 			routeQuery.appId = OTHER_APP_ID;
 			useAssistantAgentThreadsStore().openedThreads = [
@@ -1384,31 +1608,41 @@ describe('AssistantAgentThreadView', () => {
 		expect(previewProps.current).toBeUndefined();
 	});
 
-	it('offers a resource picker in the header while no tabs are open, and opens the picked resource', async () => {
+	it('lets the composer menu open a resource while the header shows no open-resource button', async () => {
 		const { getByTestId, queryByTestId } = renderView({
 			props: { threadId: 'thread-1', projectId: 'project-1' },
 		});
 		await flushPromises();
-		// The history can open tabs for past builds, so the picker waits for it.
-		expect(queryByTestId('assistant-agent-open-resource-picker')).toBeNull();
+		// The history can open tabs for past builds, so the item waits for it.
+		expect(queryByTestId('input-menu-open-resource')).toBeNull();
 
 		isLoadingHistory.value = false;
 		await flushPromises();
 
-		expect(getByTestId('assistant-agent-open-resource-picker')).toHaveAttribute(
-			'data-project-id',
-			'project-1',
-		);
+		expect(queryByTestId('assistant-agent-open-resource')).toBeNull();
 		expect(queryByTestId('assistant-agent-preview-toggle')).toBeNull();
+		expect(getByTestId('input-menu-open-resource')).toHaveAttribute('data-project-id', 'project-1');
 
-		await fireEvent.click(getByTestId('assistant-agent-open-resource-picker'));
+		await fireEvent.click(getByTestId('input-menu-open-resource'));
 
 		expect(getByTestId('assistant-agent-preview-panel')).toBeVisible();
 		expect(previewProps.current).toMatchObject({ 'workflow-id': 'wf-picked' });
 	});
 
-	it('shows the preview toggle, not the picker, while tabs are open', async () => {
-		const { getByTestId, queryByTestId } = renderView({
+	it('does not offer to open a resource until the stored tabs load', async () => {
+		fetchTabs.mockReturnValue(new Promise(() => {}));
+		const { queryByTestId } = renderView({
+			props: { threadId: 'thread-1', projectId: 'project-1' },
+		});
+		await flushPromises();
+		isLoadingHistory.value = false;
+		await flushPromises();
+
+		expect(queryByTestId('input-menu-open-resource')).toBeNull();
+	});
+
+	it('shows the preview toggle while tabs are open', async () => {
+		const { getByTestId } = renderView({
 			props: { threadId: 'thread-1', projectId: 'project-1' },
 		});
 		await flushPromises();
@@ -1419,7 +1653,6 @@ describe('AssistantAgentThreadView', () => {
 
 		await fireEvent.click(getByTestId('tab-bar-preview-toggle'));
 
-		expect(queryByTestId('assistant-agent-open-resource-picker')).toBeNull();
 		expect(getByTestId('assistant-agent-preview-toggle')).toBeEnabled();
 	});
 
@@ -1591,12 +1824,47 @@ describe('AssistantAgentThreadView', () => {
 		expect(getByTestId('header-title')).toHaveTextContent('Weekly digest');
 	});
 
-	it('titles an untitled thread with its first message', async () => {
+	it('shows the first message of an untitled thread until the title arrives', async () => {
 		const { getByTestId } = renderView({ props: { threadId: 'thread-1', projectId: 'project-1' } });
 		chatMessages.value = [{ id: 'u1', role: 'user', content: 'Build a digest' }];
 		await flushPromises();
 
 		expect(getByTestId('header-title')).toHaveTextContent('Build a digest');
+
+		useAssistantAgentThreadsStore().openedThreads = [
+			{
+				id: 'thread-1',
+				title: 'Weekly digest',
+				updatedAt: '2026-10-26T10:00:00.000Z',
+				projectId: 'project-1',
+			},
+		];
+		await flushPromises();
+
+		expect(getByTestId('header-title')).toHaveTextContent('Weekly digest');
+	});
+
+	it('shows the same first-message preview as the sidebar', async () => {
+		useAssistantAgentThreadsStore().openedThreads = [
+			{
+				id: 'thread-1',
+				title: null,
+				firstMessage: 'Build a digest of the support inbox',
+				updatedAt: '2026-10-26T10:00:00.000Z',
+				projectId: 'project-1',
+			},
+		];
+		const { getByTestId } = renderView({ props: { threadId: 'thread-1', projectId: 'project-1' } });
+		await flushPromises();
+
+		expect(getByTestId('header-title')).toHaveTextContent('Build a digest of the support inbox');
+	});
+
+	it('shows no title for a thread with no messages', async () => {
+		const { getByTestId } = renderView({ props: { threadId: 'thread-1', projectId: 'project-1' } });
+		await flushPromises();
+
+		expect(getByTestId('header-title')).toBeEmptyDOMElement();
 	});
 
 	it('opens a new Assistant thread from the header', async () => {
@@ -2205,11 +2473,36 @@ describe('AssistantAgentThreadView', () => {
 			]);
 		});
 
-		it('sends a handed-off opening message once', async () => {
+		function currentBeforeSend(): () => Promise<void> {
+			const hook = panelProps.current['before-send'];
+			if (typeof hook !== 'function') throw new Error('The panel has no before-send hook');
+			return async () => await (hook as () => Promise<void> | void)();
+		}
+
+		function stashTemplateMessage(): void {
 			stashPendingFirstMessage('thread-new', {
 				message: 'Adjust template 42',
 				authorship: { kind: 'prefill', prefillType: 'template_adjustment' },
 			});
+		}
+
+		it('sends a handed-off opening message once', async () => {
+			stashTemplateMessage();
+			const { unmount } = await renderNewThread();
+			expect(sendMessageFromOutside).toHaveBeenCalledWith('Adjust template 42', []);
+			await currentBeforeSend()();
+			expect(readPendingFirstMessage('thread-new')).toBeNull();
+			unmount();
+			sendMessageFromOutside.mockReset();
+
+			await renderNewThread();
+
+			expect(sendMessageFromOutside).not.toHaveBeenCalled();
+		});
+
+		// The outgoing layout mounts a copy of the view while the Assistant layout loads.
+		it('leaves a handed-off opening message to the next view when it is removed before it sends', async () => {
+			stashTemplateMessage();
 			const { unmount } = await renderNewThread();
 			expect(sendMessageFromOutside).toHaveBeenCalledWith('Adjust template 42', []);
 			unmount();
@@ -2217,7 +2510,46 @@ describe('AssistantAgentThreadView', () => {
 
 			await renderNewThread();
 
-			expect(sendMessageFromOutside).not.toHaveBeenCalled();
+			expect(panelProps.current['new-session']).toBe(true);
+			expect(sendMessageFromOutside).toHaveBeenCalledWith('Adjust template 42', []);
+			await expect(currentBeforeSend()()).resolves.toBeUndefined();
+			expect(readPendingFirstMessage('thread-new')).toBeNull();
+		});
+
+		it('refuses to send a handed-off opening message that another view sent', async () => {
+			stashTemplateMessage();
+			await renderNewThread();
+			const firstBeforeSend = currentBeforeSend();
+			await renderNewThread();
+			const secondBeforeSend = currentBeforeSend();
+
+			await expect(secondBeforeSend()).resolves.toBeUndefined();
+			await expect(firstBeforeSend()).rejects.toThrow();
+		});
+
+		it('does not claim a later message once the handed-off one is sent', async () => {
+			stashTemplateMessage();
+			await renderNewThread();
+			const beforeSend = currentBeforeSend();
+			await beforeSend();
+
+			await expect(beforeSend()).resolves.toBeUndefined();
+		});
+
+		it('keeps a handed-off opening message that is refused for credits, and claims it at the next send', async () => {
+			const creditsStore = useAssistantCreditsStore();
+			creditsStore.creditsQuota = 100;
+			creditsStore.creditsClaimed = 100;
+			stashTemplateMessage();
+			await renderNewThread();
+			const beforeSend = currentBeforeSend();
+
+			await expect(beforeSend()).rejects.toThrow();
+			expect(readPendingFirstMessage('thread-new')).not.toBeNull();
+
+			creditsStore.creditsQuota = 200;
+			await expect(beforeSend()).resolves.toBeUndefined();
+			expect(readPendingFirstMessage('thread-new')).toBeNull();
 		});
 
 		it('keeps a handed-off workflow and draft until the server accepts the first message', async () => {

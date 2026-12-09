@@ -1,5 +1,6 @@
 import type { LogLevel, WorkflowSettings } from 'n8n-workflow';
 
+import type { AgentSandboxEgressPolicy } from './agents/agent-json-config.schema';
 import type {
 	ChatHubLLMProvider,
 	ChatHubSemanticSearchSettings,
@@ -217,6 +218,8 @@ export interface FrontendSettings {
 	hideUsagePage: boolean;
 	license: {
 		planName?: string;
+		/** License plan group, such as `trial` or `free`. */
+		planGroup?: string;
 		consumerId: string;
 		environment: 'development' | 'production' | 'staging';
 	};
@@ -407,6 +410,8 @@ export type FrontendModuleSettings = {
 		enabled: boolean;
 		mcpConnectionsAvailable: boolean;
 		browserUseEnabled: boolean;
+		/** Whether the admin turned on the cloud browser. It also needs the rollout flag and the gateway. */
+		cloudBrowserEnabled?: boolean;
 		proxyEnabled: boolean;
 		cloudManaged: boolean;
 		/** Whether model, sandbox, and the explicit web-search decision are configured. */
@@ -465,8 +470,17 @@ export type FrontendModuleSettings = {
 		 * `N8N_AGENTS_AI_SANDBOX_ENABLED` opt-in.
 		 */
 		knowledgeBaseEnabled: boolean;
+		/** Whether Agent sandboxes are enabled on this instance. */
+		sandboxEnabled?: boolean;
+		/** Instance-level outbound internet policy for Agent sandboxes (`N8N_AGENTS_AI_SANDBOX_EGRESS_POLICY`). */
+		sandboxEgressPolicy?: AgentSandboxEgressPolicy;
 		/** Whether the AI Assistant proxy is available to the agents module. */
 		proxyEnabled: boolean;
+		/**
+		 * Whether users can share agent traces with the n8n team
+		 * (`N8N_AGENTS_ALLOW_REPORTING_TRACES` and the AI Assistant proxy).
+		 */
+		traceCollectionAllowed?: boolean;
 	};
 
 	/**

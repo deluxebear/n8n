@@ -12,7 +12,6 @@ import { NodeApiError, NodeOperationError, requestPath, requestUrl } from 'n8n-w
 
 import { removeTrailingSlash } from '@utils/utilities';
 
-
 import type { Connector, ElasticSecurityApiCredentials } from './types';
 
 export function buildDeleteCasesQuery(caseId: unknown): IDataObject {

@@ -7,6 +7,7 @@ import {
 	type InstanceAiAttachment,
 	type InstanceAiHandoffContext,
 	type InstanceAiNodesAttachment,
+	type InstanceAiPrefillPayload,
 	type InstanceAiResourceAttachment,
 	type InstanceAiWorkflowAttachment,
 } from '@n8n/api-types';
@@ -33,8 +34,10 @@ import { useRoute, useRouter } from 'vue-router';
 import { usePageRedirectionHelper } from '@/app/composables/usePageRedirectionHelper';
 import { isString } from '@/app/utils/typeGuards';
 import AgentChatPanel from '@/features/agents/components/AgentChatPanel.vue';
+import type { AgentChatSend } from '@/features/agents/types';
 import CreditWarningBanner from '@/features/ai/assistant/components/Agent/CreditWarningBanner.vue';
 import type { ChatMessage } from '@/features/ai/shared/agentsChat/types';
+import { useOnboardingPromptEdits } from '@/features/ai/instanceAi/onboardingPromptTelemetry'; // Experiment cleanup (162_onboarding_builds_prompt)
 import { useN8nAssistantIdentity } from '@/features/agents/n8nChatPage/composables/useN8nAssistantIdentity';
 import AssistantAtMentionPicker from '@/features/ai/assistant-at-mentions/AssistantAtMentionPicker.vue';
 import type { WorkflowArtifactReference } from '@/features/ai/assistant-at-mentions/assistantAtMentions.types';
@@ -48,15 +51,20 @@ import InstanceAiCanvasRunOverlay from '../components/InstanceAiCanvasRunOverlay
 import InstanceAiAgentPreview from '../components/InstanceAiAgentPreview.vue';
 import InstanceAiArtifactsPanel from '../components/InstanceAiArtifactsPanel.vue';
 import InstanceAiAppPreview from '../components/InstanceAiAppPreview.vue';
+import InstanceAiMcpServerEmptyState from '@/features/ai/instanceAi/components/InstanceAiMcpServerEmptyState.vue';
+import InstanceAiMcpServerPreview from '@/features/ai/instanceAi/components/InstanceAiMcpServerPreview.vue';
 import InstanceAiDataTablePreview from '../components/InstanceAiDataTablePreview.vue';
 import InstanceAiFixWithAiPanel from '../components/InstanceAiFixWithAiPanel.vue';
+import InstanceAiSetupPanel from '@/features/ai/instanceAi/components/setupPanel/InstanceAiSetupPanel.vue';
+import { useSetupPanelWorkflow } from '@/features/ai/instanceAi/composables/useSetupPanelWorkflow';
 import InstanceAiInputMenu from '../components/InstanceAiInputMenu.vue';
 import InstanceAiPreviewTabBar from '../components/InstanceAiPreviewTabBar.vue';
-import InstanceAiResourcePicker from '../components/InstanceAiResourcePicker.vue';
 import InstanceAiSkillPreview from '../components/InstanceAiSkillPreview.vue';
 import InstanceAiViewHeader from '../components/InstanceAiViewHeader.vue';
 import InstanceAiWorkflowDraftPreview from '../components/InstanceAiWorkflowDraftPreview.vue';
 import { useDraftWorkflowPreview } from '../composables/useDraftWorkflowPreview';
+import { useBuiltWorkflowViewedTelemetry } from '@/features/ai/instanceAi/useBuiltWorkflowViewedTelemetry';
+import { useDraftCanvasRenderTelemetry } from '@/experiments/instanceAiDraftWorkflowPreview/useDraftWorkflowPreviewTelemetry';
 import { useToolLabel } from '../toolLabels';
 import {
 	AGENT_CHAT_MARKDOWN_HOST_KEY,
@@ -80,14 +88,16 @@ import { useCreditWarningBanner } from '../composables/useCreditWarningBanner';
 import type { AgentTestHandoffParams } from '../composables/useInstanceAiAgentTestHandoff';
 import {
 	buildInstanceAiAgentPreviewHandoffContext,
+	claimPendingFirstMessage,
 	clearPendingComposerDraft,
+	clearPendingFirstMessage,
 	clearPendingHandoffContext,
 	clearPendingWorkflowAttachment,
 	consumePendingDraftAttachment,
-	consumePendingFirstMessage,
 	getPendingComposerDraft,
 	getPendingHandoffContext,
 	getPendingWorkflowAttachment,
+	readPendingFirstMessage,
 	type PendingFirstMessage,
 } from '../composables/useInstanceAiHandoff';
 import {
@@ -98,10 +108,14 @@ import {
 import { buildFixWithAiPrompt } from '../fixWithAi';
 import { formatAgentPreviewContextLabel } from '../instanceAi.handoffContext';
 import { useInstanceAiStore } from '../instanceAi.store';
-import { firstMessageTitle, getAppTargetsFromThreadMetadata } from '../instanceAi.threadRuntime';
+import {
+	getAppTargetsFromThreadMetadata,
+	getMcpServerTargetFromThreadMetadata,
+} from '../instanceAi.threadRuntime';
 import { useInstanceAiSettingsStore } from '../instanceAiSettings.store';
 import { buildThreadArtifactsContext, createDisplayedExecutionReader } from '../threadArtifacts';
 import { isArtifactTab, isSavedArtifactTab, useCanvasPreview } from '../useCanvasPreview';
+import { provideOpenResource } from '@/features/ai/instanceAi/openResourceContext';
 import { toAgentPreviewComposerAttachment } from './assistantAgentPreviewHandoff';
 import {
 	fetchAssistantAgentThreadTabs,
@@ -146,6 +160,7 @@ import {
 	useAssistantAgentMessageTelemetry,
 	type AssistantAgentSendingMessage,
 } from './useAssistantAgentMessageTelemetry';
+import { useAssistantAgentDraftPreviewTelemetry } from './useAssistantAgentDraftPreviewTelemetry';
 import { useAssistantAgentTurnTelemetry } from './useAssistantAgentTurnTelemetry';
 import {
 	ASSISTANT_AGENT_SETUP_SAVED,
@@ -157,6 +172,7 @@ import { useAssistantAgentTrace } from './useAssistantAgentTrace';
 import { useAssistantAgentFeedback } from './useAssistantAgentFeedback';
 import { useAssistantArtifactThread } from './useAssistantArtifactThread';
 import { useAssistantWorkflowDrafts } from './useAssistantWorkflowDrafts';
+import { formatThreadTitle } from '@/features/agents/utils/thread-title';
 
 const props = defineProps<{ threadId: string; projectId: string }>();
 
@@ -179,14 +195,18 @@ const settingsStore = useInstanceAiSettingsStore();
 const identity = useN8nAssistantIdentity();
 const threadsStore = useAssistantAgentThreadsStore();
 const toast = useToast();
-const messageTelemetry = useAssistantAgentMessageTelemetry(props.threadId);
+// The setup panel is defined later in setup. The chat sends no message before then.
+const messageTelemetry = useAssistantAgentMessageTelemetry(props.threadId, () =>
+	readSetupChatTelemetryContext(),
+);
 
 // A new thread has a launch marker until the server accepts its first message.
 // The server does not know the thread before then.
 const launch = getAssistantAgentLaunch(props.threadId);
-// What the empty view or a hand-off left for this new thread. The first message
-// and the nodes are read once, so a reload cannot send them again. The rest
-// stays until the server accepts the first message.
+// What the empty view or a hand-off left for this new thread. The nodes are read
+// once, so a reload cannot add them again. A hand-off message stays until this
+// view sends it (see `beforeSend`). The rest stays until the server accepts the
+// first message.
 const handoff = readPendingHandoff();
 const isNewThread = launch !== undefined || handoff.firstMessage !== undefined;
 const isNewSession = ref(isNewThread);
@@ -219,7 +239,12 @@ function readPendingHandoff() {
 	// The empty view keeps its message in memory, because it can carry files. A
 	// hand-off stores its message in localStorage, so a new tab can read it.
 	const fromEmptyView = consumePendingAssistantAgentMessage(props.threadId);
-	const fromHandoff = consumePendingFirstMessage(props.threadId);
+	// Not removed here: when the editor or a template page hands off before the
+	// Assistant layout has loaded, the outgoing layout mounts a copy of this view
+	// that is removed before it can send. The copy that remains must still find it.
+	const fromHandoff = readPendingFirstMessage(props.threadId);
+	// The message from the empty view goes first, so a stashed one is never sent.
+	if (fromEmptyView) clearPendingFirstMessage(props.threadId);
 	const firstMessage = firstMessageOf(fromEmptyView, fromHandoff);
 	// The handed-off workflow shows as a composer chip, so the user sees it and can remove it.
 	const workflowChip = getPendingWorkflowAttachment(props.threadId) ?? undefined;
@@ -229,6 +254,7 @@ function readPendingHandoff() {
 	const references: InstanceAiAttachment[] = firstMessage?.references ?? [];
 	return {
 		firstMessage,
+		firstMessageIsStashed: !fromEmptyView && fromHandoff !== null,
 		draft,
 		nodes,
 		context,
@@ -307,6 +333,13 @@ function messageReferences(context: Record<string, unknown> | undefined): unknow
 }
 
 const panel = useTemplateRef<InstanceType<typeof AgentChatPanel>>('panel');
+// Experiment cleanup (162_onboarding_builds_prompt)
+const onboardingPrompt = handoff.firstMessage?.onboardingPrompt;
+useOnboardingPromptEdits(
+	() => panel.value?.getInputElement(),
+	() => onboardingPrompt?.tracking,
+);
+// EOF Experiment cleanup
 
 provide(
 	ASSISTANT_PREFERENCE_CARDS,
@@ -329,6 +362,33 @@ const { goToUpgrade } = usePageRedirectionHelper();
  */
 function assertCreditsAvailable(): void {
 	if (creditsStore.isOutOfCredits) throw new Error('No Assistant credits are left');
+}
+
+// True from when the hand-off message is queued in the chat until it is sent.
+let sendsStashedFirstMessage = false;
+
+function beforeSend(message: AgentChatSend): void {
+	// Checked first, so a send refused for credits keeps the hand-off message for a
+	// later send or a reload.
+	assertCreditsAvailable();
+	if (sendsStashedFirstMessage) {
+		sendsStashedFirstMessage = false;
+		// Claim it only now, so a copy of this view that is removed before it sends
+		// leaves it to the other. The claim also stops a second send of it.
+		if (!claimPendingFirstMessage(props.threadId)) {
+			throw new Error('The hand-off message was sent already');
+		}
+	}
+	// Experiment cleanup (162_onboarding_builds_prompt)
+	if (onboardingPrompt && message.isFirstMessage) {
+		message.onAccepted(
+			onboardingPrompt.tracking.onAccepted(
+				message.text,
+				message.fromQueuedMessage ? onboardingPrompt.mode : 'manual',
+			),
+		);
+	}
+	// EOF Experiment cleanup
 }
 
 const trace = useAssistantAgentTrace({
@@ -359,6 +419,7 @@ function onStreamEvent(event: AgentSseEvent): void {
 	trace.recordEvent(event);
 	turnTelemetry.handleStreamEvent(event);
 	workflowDrafts.handleStreamEvent(event);
+	draftPreviewTelemetry.handleStreamEvent(event);
 }
 
 const setupSavedTelemetry = useAssistantAgentSetupSavedTelemetry({
@@ -374,6 +435,7 @@ watch(panel, (current) => {
 		current.addComposerAttachment(chip, clientContextPatch);
 	}
 	if (handoff.firstMessage) {
+		sendsStashedFirstMessage = handoff.firstMessageIsStashed;
 		messageTelemetry.expectHostSend(handoff.firstMessage);
 		current.sendMessageFromOutside(handoff.firstMessage.text, handoff.firstMessage.files);
 	} else if (handoff.draft) {
@@ -395,8 +457,13 @@ function onSessionCreated(): void {
 	finishLaunch();
 	// The thread exists once the server accepts its first message. Show it in the lists
 	// now, not only after the first reply ends.
-	void threadsStore.loadThread(props.threadId);
+	void threadsStore.loadThread(props.threadId, firstUserMessageText());
 	void agentTargets.refresh();
+}
+
+/** The first message that the user sent in this thread, as the panel shows it. */
+function firstUserMessageText(): string | undefined {
+	return panel.value?.messages.find((message) => message.role === 'user')?.content || undefined;
 }
 
 // A finished turn can add the thread to the lists, or give it a title.
@@ -422,7 +489,11 @@ const activeArtifactId = ref<string>();
 
 // The preview shows the subject of a new thread until the server has its bindings, which the
 // first message writes. Only a saved resource: a pending one needs a thread that the server knows.
-const launchSubject = launch?.subject?.pending ? undefined : launch?.subject;
+// The MCP server subject has no pending state, so the check narrows the union first.
+const launchSubject =
+	launch?.subject && 'pending' in launch.subject && launch.subject.pending
+		? undefined
+		: launch?.subject;
 const projectAndName = ({ projectId, name }: { projectId: string; name?: string }) => ({
 	projectId,
 	...(name ? { name } : {}),
@@ -462,6 +533,15 @@ const appTargets = computed(() => {
 	if (targets.some(({ appId }) => appId === launchSubject.id)) return targets;
 	return [...targets, { appId: launchSubject.id, ...projectAndName(launchSubject) }];
 });
+// The custom MCP server of the thread metadata, or of the launch subject until the first turn binds it.
+const mcpServerTarget = computed(() => {
+	const fromMetadata = getMcpServerTargetFromThreadMetadata(
+		threadsStore.threadsById.get(props.threadId)?.metadata,
+	);
+	if (fromMetadata) return fromMetadata;
+	if (launchSubject?.type !== 'mcpServer') return undefined;
+	return { serverId: launchSubject.id, ...projectAndName(launchSubject) };
+});
 // An app page opens its chat with `?appId=`. Only an app of this thread opens.
 const requestedAppId = computed(() => {
 	const appId = route.query[INSTANCE_AI_APP_ID_QUERY];
@@ -490,9 +570,16 @@ const thread = useAssistantArtifactThread({
 	pendingWorkflowAttachment: handoff.workflow,
 	agentTargets: () => agentTargets.state.value ?? launchAgentTargets,
 	appTargets: () => appTargets.value,
+	mcpServerTarget: () => mcpServerTarget.value,
 	activeArtifactId: () => activeArtifactId.value,
 });
 provideArtifactThread(thread);
+useBuiltWorkflowViewedTelemetry({
+	threadId: props.threadId,
+	artifactTurns: () => thread.artifactTurns,
+	isHydratingThread: () => thread.isHydratingThread,
+	runtime: 'agents',
+});
 
 const interactionExtensions = [
 	assistantConfirmationExtension,
@@ -535,6 +622,7 @@ const preview = useCanvasPreview({
 	threadId: () => props.threadId,
 	initialAgentId: () => launchAgentTargets?.bound?.agentId,
 	initialAppId: () => requestedAppId.value ?? appTargets.value[0]?.appId,
+	initialMcpServerId: () => mcpServerTarget.value?.serverId,
 	tabsStorage: {
 		// A new thread has no stored tabs, and the server does not know it before its first message.
 		load: async () =>
@@ -549,12 +637,44 @@ const preview = useCanvasPreview({
 });
 
 const canvasRunState = draftPreview.useCanvasRunState(preview);
+
+// --- Setup panel (checklist docked above the composer) ---
+const setupPanelRef = useTemplateRef<InstanceType<typeof InstanceAiSetupPanel>>('setupPanel');
+const {
+	workflowId: setupPanelWorkflowId,
+	projectId: setupPanelProjectId,
+	readChatTelemetryContext: readSetupChatTelemetryContext,
+} = useSetupPanelWorkflow(thread, preview, setupPanelRef);
+
+// Experiment cleanup (137_instance_ai_draft_workflow_preview)
+const draftPreviewTelemetry = useAssistantAgentDraftPreviewTelemetry({
+	threadId: props.threadId,
+	artifactTurns: () => thread.artifactTurns,
+	isSubmitting: () => panel.value?.isSubmitting ?? false,
+});
+useDraftCanvasRenderTelemetry(preview, draftPreviewTelemetry.trackCanvasRendered);
+// The saved canvas loaded under its draft, so the draft has nothing left to cover.
+function handleSavedWorkflowLoaded(workflowId: string) {
+	// Only the workflow that the build works on counts, not one the user opens.
+	if (draftPreview.isBuiltWorkflow(workflowId)) draftPreviewTelemetry.trackCanvasRendered('saved');
+	workflowDrafts.dismiss(workflowId);
+}
+// EOF Experiment cleanup
 provide('openWorkflowPreview', preview.openWorkflowPreview);
 provide('openDataTablePreview', preview.openDataTablePreview);
 provide('openAppPreview', preview.openAppPreview);
+provide('openMcpServerPreview', preview.openMcpServerPreview);
 provide('openSkillPreview', preview.openSkillPreview);
 provide('openAgentPreview', preview.openAgentPreview);
 provide('openAgentChatPreview', openAgentChatPreview);
+provideOpenResource({
+	projectId: () => props.projectId,
+	// A resource opened before the stored tabs load replaces them, and the history can open
+	// tabs for past builds, so the item waits for both.
+	isAvailable: () => preview.tabsLoaded.value && !thread.isHydratingThread,
+	excludedTabs: () => preview.openTabs.value.filter(isArtifactTab),
+	open: preview.openTab,
+});
 // Links to the resources of the thread open in the preview, as in the current Assistant.
 provide(AGENT_CHAT_MARKDOWN_HOST_KEY, {
 	resources: () => [...thread.resourceNameIndex.values()],
@@ -752,12 +872,17 @@ function handleAgentPreviewAssistantHandoff(params: AgentTestHandoffParams): voi
 const { previewToggleLabel, togglePreview } = usePreviewToggle(preview);
 
 // --- Header ---
-// The stored title, else the first user message, as in the Assistant runtime view.
+// As in the sidebar: the generated title, else the first user message until the title
+// arrives. The panel has the message before the thread summary loads. A thread with no
+// messages has no title, so the header does not flash the placeholder.
 const threadTitle = computed(() => {
-	const title = threadsStore.threadsById.get(props.threadId)?.title;
-	if (title) return title;
-	const firstUserMessage = panel.value?.messages.find((message) => message.role === 'user');
-	return firstUserMessage?.content ? firstMessageTitle(firstUserMessage.content) : undefined;
+	const thread = threadsStore.threadsById.get(props.threadId);
+	const firstMessage = thread?.firstMessage ?? firstUserMessageText();
+	if (!thread?.title && !firstMessage) return undefined;
+	return formatThreadTitle(
+		{ title: thread?.title ?? null, firstMessage },
+		i18n.baseText('commandBar.instanceAi.newThread'),
+	);
 });
 
 function startNewThread(): void {
@@ -922,6 +1047,12 @@ function onComposerChipRemoved(chipId: string): void {
 	}
 }
 
+function onMcpServerSuggestion(prefill: InstanceAiPrefillPayload): void {
+	messageTelemetry.setPrefill(prefill);
+	panel.value?.setDraft(prefill.text);
+	panel.value?.focusInput();
+}
+
 /** The user removed some of the nodes from a chip. */
 function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 	const { chip, clientContextPatch } = toNodesComposerAttachment(attachment, []);
@@ -1008,40 +1139,9 @@ function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 							@click="toggleArtifactsPanel"
 						/>
 					</N8nTooltip>
-					<!-- With no tabs to show, the toggle opens a resource in a new tab. It waits for
-					the history, which can open tabs for past builds. -->
-					<InstanceAiResourcePicker
-						v-if="
-							!thread.isHydratingThread &&
-							!preview.isPreviewVisible.value &&
-							preview.openTabs.value.length === 0
-						"
-						:project-id="props.projectId"
-						:excluded-tabs="preview.openTabs.value.filter(isArtifactTab)"
-						placement="bottom-end"
-						content-test-id="assistant-agent-open-resource-picker"
-						@select="preview.openTab"
-					>
-						<template #trigger>
-							<N8nTooltip
-								:content="i18n.baseText('instanceAi.artifactsPanel.openResource')"
-								placement="bottom"
-								:show-after="TOOLTIP_DELAY_MS"
-								as-child
-							>
-								<N8nIconButton
-									icon="square-plus"
-									variant="ghost"
-									size="small"
-									icon-size="large"
-									data-test-id="assistant-agent-open-resource"
-									:aria-label="i18n.baseText('instanceAi.artifactsPanel.openResource')"
-								/>
-							</N8nTooltip>
-						</template>
-					</InstanceAiResourcePicker>
+					<!-- With no tab open, the "+" menu of the composer opens a resource. -->
 					<N8nTooltip
-						v-else-if="!preview.isPreviewVisible.value"
+						v-if="preview.openTabs.value.length > 0 && !preview.isPreviewVisible.value"
 						:content="previewToggleLabel"
 						placement="bottom"
 						:show-after="TOOLTIP_DELAY_MS"
@@ -1054,7 +1154,6 @@ function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 							data-test-id="assistant-agent-preview-toggle"
 							:aria-label="previewToggleLabel"
 							:aria-pressed="false"
-							:disabled="preview.openTabs.value.length === 0"
 							@click="togglePreview"
 						/>
 					</N8nTooltip>
@@ -1102,7 +1201,7 @@ function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 						:show-attach-button="false"
 						:max-length="EXTENDED_PROMPT_MAX_LENGTH"
 						:disabled="creditsStore.isOutOfCredits"
-						:before-send="assertCreditsAvailable"
+						:before-send="beforeSend"
 						@stream-event="onStreamEvent"
 						@session-created="onSessionCreated"
 						@message-sending="onMessageSending"
@@ -1112,6 +1211,13 @@ function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 						@update:input-draft="mentions.handleTextChange"
 						@composer-attachment-removed="onComposerChipRemoved"
 					>
+						<template v-if="mcpServerTarget" #empty-state>
+							<InstanceAiMcpServerEmptyState
+								:project-id="mcpServerTarget.projectId"
+								:server-id="mcpServerTarget.serverId"
+								@select="onMcpServerSuggestion"
+							/>
+						</template>
 						<!-- Passed only with an offer, so the chat keeps its empty state and spacing. -->
 						<template v-if="activeFixWithAiOffer" #inline-offers>
 							<InstanceAiFixWithAiPanel
@@ -1136,6 +1242,12 @@ function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 								:dismissible="!creditsStore.isOutOfCredits"
 								@upgrade-click="goToUpgrade('instance-ai', 'upgrade-instance-ai')"
 								@dismiss="creditBanner.dismiss()"
+							/>
+							<InstanceAiSetupPanel
+								v-if="setupPanelWorkflowId"
+								ref="setupPanel"
+								:workflow-id="setupPanelWorkflowId"
+								:project-id="setupPanelProjectId"
 							/>
 						</template>
 						<template #message-actions="{ executionId }">
@@ -1260,7 +1372,7 @@ function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 								:execution-result="preview.activeWorkflowExecutionResult.value"
 								@workflow-failures="handleWorkflowFailures"
 								@workflow-succeeded="handleWorkflowSucceeded"
-								@workflow-loaded="workflowDrafts.dismiss"
+								@workflow-loaded="handleSavedWorkflowLoaded"
 							/>
 							<InstanceAiWorkflowDraftPreview
 								v-if="preview.isPreviewVisible.value && preview.activeWorkflowDraft.value"
@@ -1287,7 +1399,17 @@ function updateStagedNodes(attachment: InstanceAiNodesAttachment): void {
 								:project-id="preview.activeApp.value.projectId"
 								:app-id="preview.activeApp.value.id"
 								:refresh-key="preview.appRefreshKey.value"
+								:assistant-working="preview.isActiveAppInLiveTurn.value"
 								@deleted="preview.closeTab"
+							/>
+							<InstanceAiMcpServerPreview
+								v-if="preview.isPreviewVisible.value && preview.activeMcpServer.value"
+								:class="$style.previewSlot"
+								:project-id="preview.activeMcpServer.value.projectId"
+								:server-id="preview.activeMcpServer.value.id"
+								:refresh-key="preview.mcpServerRefreshKey.value"
+								@deleted="preview.closeTab"
+								@name-change="preview.renameMcpServerTab(preview.activeMcpServer.value.id, $event)"
 							/>
 							<InstanceAiAgentPreview
 								v-if="

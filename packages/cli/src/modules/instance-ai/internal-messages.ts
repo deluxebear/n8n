@@ -41,6 +41,12 @@ export const AGENT_PREVIEW_CONTEXT_OPEN_TAG = '<agent-preview-context>';
 export const AGENT_PREVIEW_CONTEXT_CLOSE_TAG = '</agent-preview-context>';
 export const MIGRATION_REPORT_CONTEXT_OPEN_TAG = '<migration-report-context>';
 export const MIGRATION_REPORT_CONTEXT_CLOSE_TAG = '</migration-report-context>';
+// Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
+export const UNPUBLISHED_WORKFLOWS_REMINDER_CONTEXT_OPEN_TAG =
+	'<unpublished-workflows-reminder-context>';
+export const UNPUBLISHED_WORKFLOWS_REMINDER_CONTEXT_CLOSE_TAG =
+	'</unpublished-workflows-reminder-context>';
+// EOF Experiment cleanup
 
 /**
  * Wraps what is going on in this instance — what exists here, what changed lately, and what has
@@ -64,6 +70,8 @@ export const PROJECT_CONTEXT_OPEN_TAG = '<project-context>';
 export const PROJECT_CONTEXT_CLOSE_TAG = '</project-context>';
 export const APP_TARGETS_OPEN_TAG = '<app-targets>';
 export const APP_TARGETS_CLOSE_TAG = '</app-targets>';
+export const MCP_SERVER_TARGET_OPEN_TAG = '<mcp-server-target>';
+export const MCP_SERVER_TARGET_CLOSE_TAG = '</mcp-server-target>';
 export const PAST_CONVERSATIONS_OPEN_TAG = '<past-conversations>';
 export const PAST_CONVERSATIONS_CLOSE_TAG = '</past-conversations>';
 /**
@@ -73,6 +81,12 @@ export const PAST_CONVERSATIONS_CLOSE_TAG = '</past-conversations>';
  */
 export const INSTANCE_URLS_OPEN_TAG = '<instance-urls>';
 export const INSTANCE_URLS_CLOSE_TAG = '</instance-urls>';
+/**
+ * The person who sends the turn. On the turn because it differs per user: in the system
+ * prompt it would give every user their own prompt-cache prefix.
+ */
+export const CURRENT_USER_OPEN_TAG = '<current-user>';
+export const CURRENT_USER_CLOSE_TAG = '</current-user>';
 /**
  * Auto approval mode. The system prompt says that an action which needs approval shows a
  * card, but in Auto the review can run the action without one.
@@ -108,7 +122,7 @@ export function buildWorkflowTestRequestBlock(workflowId: string): string {
  * content is the workflow context).
  */
 const TASK_CONTEXT_BLOCK =
-	/^(?:<thread-context>\n[\s\S]*?\n<\/thread-context>|<running-tasks>\n[\s\S]*?\n<\/running-tasks>|<planned-task-follow-up[\s\S]*?\n<\/planned-task-follow-up>|<planning-blueprint>\n[\s\S]*?\n<\/planning-blueprint>|<background-task-completed>\n[\s\S]*?\n<\/background-task-completed>|<workflow-verification-follow-up>\n[\s\S]*?\n<\/workflow-verification-follow-up>|<workflow-setup-required>\n[\s\S]*?\n<\/workflow-setup-required>|<workflow-setup-state>\n[\s\S]*?\n<\/workflow-setup-state>|<workflow-test-request>\n[\s\S]*?\n<\/workflow-test-request>|<editor-context>\n[\s\S]*?\n<\/editor-context>|<credential-context>\n[\s\S]*?\n<\/credential-context>|<agent-preview-context>\n[\s\S]*?\n<\/agent-preview-context>|<migration-report-context>\n[\s\S]*?\n<\/migration-report-context>|<instance-context>\n[\s\S]*?\n<\/instance-context>|<thread-artifacts>\n[\s\S]*?\n<\/thread-artifacts>|<cloud-browser-task-completed>\n[\s\S]*?\n<\/cloud-browser-task-completed>)(?:\n\n|$)/;
+	/^(?:<thread-context>\n[\s\S]*?\n<\/thread-context>|<running-tasks>\n[\s\S]*?\n<\/running-tasks>|<planned-task-follow-up[\s\S]*?\n<\/planned-task-follow-up>|<planning-blueprint>\n[\s\S]*?\n<\/planning-blueprint>|<background-task-completed>\n[\s\S]*?\n<\/background-task-completed>|<workflow-verification-follow-up>\n[\s\S]*?\n<\/workflow-verification-follow-up>|<workflow-setup-required>\n[\s\S]*?\n<\/workflow-setup-required>|<workflow-setup-state>\n[\s\S]*?\n<\/workflow-setup-state>|<workflow-test-request>\n[\s\S]*?\n<\/workflow-test-request>|<editor-context>\n[\s\S]*?\n<\/editor-context>|<credential-context>\n[\s\S]*?\n<\/credential-context>|<agent-preview-context>\n[\s\S]*?\n<\/agent-preview-context>|<migration-report-context>\n[\s\S]*?\n<\/migration-report-context>|<unpublished-workflows-reminder-context>\n[\s\S]*?\n<\/unpublished-workflows-reminder-context>|<instance-context>\n[\s\S]*?\n<\/instance-context>|<thread-artifacts>\n[\s\S]*?\n<\/thread-artifacts>|<cloud-browser-task-completed>\n[\s\S]*?\n<\/cloud-browser-task-completed>)(?:\n\n|$)/;
 
 /**
  * Captures the leading JSON line inside a thread-artifacts block (hand-off
@@ -198,6 +212,20 @@ export function buildAppTargetsBlock(
 	].join('\n');
 }
 
+/** The custom MCP server of the page that hosts this conversation. */
+export function buildMcpServerTargetBlock(server: {
+	id: string;
+	projectId: string;
+	name: string;
+}): string {
+	return [
+		MCP_SERVER_TARGET_OPEN_TAG,
+		`This conversation works on the custom MCP server ${sanitisePromptText(server.name)} (serverId: \`${server.id}\`, projectId: \`${server.projectId}\`). The user sees the server page beside this chat, and each change shows there at once.`,
+		'Pass this `serverId` and `projectId` to the `custom-mcp-servers` tool, unless the user names another server.',
+		MCP_SERVER_TARGET_CLOSE_TAG,
+	].join('\n');
+}
+
 export function buildPastConversationsBlock(section: string): string {
 	return `${PAST_CONVERSATIONS_OPEN_TAG}\n${section}\n${PAST_CONVERSATIONS_CLOSE_TAG}`;
 }
@@ -211,6 +239,41 @@ export function buildInstanceUrlsBlock(urls: {
 		`Webhook base URL: ${urls.webhookBaseUrl}`,
 		`Form base URL: ${urls.formBaseUrl}`,
 		INSTANCE_URLS_CLOSE_TAG,
+	].join('\n');
+}
+
+export interface CurrentUserSummary {
+	id: string;
+	firstName?: string | null;
+	lastName?: string | null;
+	email?: string | null;
+	role?: string;
+	personalProjectId?: string;
+}
+
+/**
+ * Names the user, so the agent does not talk about them in the third person when a
+ * tool result names them, for example as the owner of a credential (AST-2109).
+ */
+export function buildCurrentUserBlock(user: CurrentUserSummary): string {
+	const name = sanitisePromptText([user.firstName, user.lastName].filter(Boolean).join(' '));
+	const details = [
+		user.email ? `email: ${sanitisePromptText(user.email)}` : undefined,
+		`user id: \`${sanitisePromptText(user.id)}\``,
+		user.role ? `role: ${sanitisePromptText(user.role)}` : undefined,
+	].filter(Boolean);
+	const person = name ? `${name} (${details.join(', ')})` : `a user (${details.join(', ')})`;
+
+	return [
+		CURRENT_USER_OPEN_TAG,
+		`You are talking to ${person}.`,
+		...(user.personalProjectId
+			? [
+					`Their personal project has the id \`${sanitisePromptText(user.personalProjectId)}\`. A personal project is named after its owner.`,
+				]
+			: []),
+		'When a tool result names this user or their personal project, it means the person you are talking to. Say "you" and "your", not their name.',
+		CURRENT_USER_CLOSE_TAG,
 	].join('\n');
 }
 
@@ -511,6 +574,7 @@ const THREAD_ARTIFACT_KIND: Record<InstanceAiThreadArtifact['type'], string> = {
 	'data-table': 'Data table',
 	skill: 'Skill',
 	app: 'App',
+	'mcp-server': 'MCP server',
 };
 
 function formatThreadArtifactLine(

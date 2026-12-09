@@ -1,3 +1,7 @@
+import {
+	INSTANCE_AI_AGENT_FEEDBACK_CATEGORIES,
+	INSTANCE_AI_AGENT_FEEDBACK_SEVERITIES,
+} from '@n8n/api-types';
 import { z } from 'zod/v4';
 
 import { defineTelemetryEvents } from '../define';
@@ -356,6 +360,67 @@ export const AGENTS_TELEMETRY = defineTelemetryEvents({
 					'Configured chat integrations; draft channels and n8n Chat excluded, because new agents get n8n Chat by default',
 				),
 			status: agentStatus,
+		}),
+	},
+	AGENT_SENT_FEEDBACK: {
+		name: 'Agent sent feedback',
+		description:
+			'An agent with trace collection on called send_feedback because it was not sure how to do something, a tool or n8n behaved wrong, or n8n could not do what the user needed. Not sent when the instance does not share data.',
+		properties: z.object({
+			agent_id: z.string(),
+			project_id: z.string(),
+			thread_id: z
+				.string()
+				.optional()
+				.describe('The agent session. Joins the feedback with the collected trace'),
+			run_id: z.string().optional(),
+			category: z.enum(INSTANCE_AI_AGENT_FEEDBACK_CATEGORIES),
+			severity: z
+				.enum(INSTANCE_AI_AGENT_FEEDBACK_SEVERITIES)
+				.describe(
+					'blocked: the task could not finish. workaround: the agent continued another way',
+				),
+			summary: z
+				.string()
+				.describe('Written by the agent. Secrets and personal data are removed before sending'),
+			tool_name: z.string().optional().describe('The tool that the feedback is about'),
+		}),
+	},
+	AGENT_RAN_SKILL_WORKFLOW: {
+		name: 'Agent ran skill workflow',
+		description:
+			'An agent called the tool of a workflow that one of its skills mentions, and n8n started the workflow or failed to start it. Fires once for each call, when the tool returns. A workflow that the user attached to the agent as a tool sends no event, also when a skill mentions it. Fires only when the workflows in skills flag is on.',
+		properties: z.object({
+			agent_id: z.string(),
+			user_id: z
+				.string()
+				.optional()
+				.describe(
+					'Absent for runs without an n8n user, such as some chat integrations, and for agents that a workflow starts. PostHog drops events without a user, so count these runs in BigQuery',
+				),
+			workflow_id: z.string(),
+			skill_ids: z
+				.array(z.string())
+				.describe('The attached skills of the agent that mention the workflow'),
+			run_type: agentRunType,
+			status: z
+				.enum(['success', 'failure', 'pending'])
+				.describe(
+					'`success` is a finished execution. `failure` is an execution that failed or was canceled, or a workflow that n8n could not run. `pending` is an execution that waits, for example at a Wait node, or that runs in the background. The event does not report how a pending execution ends',
+				),
+			failure_reason: z
+				.enum([
+					'workflow_error',
+					'canceled',
+					'not_found',
+					'not_published',
+					'incompatible',
+					'unexpected',
+				])
+				.optional()
+				.describe(
+					'Only for `failure`. `workflow_error` is an execution that ended with an error. `canceled` is an execution or an agent run that was stopped. `not_found`, `not_published` and `incompatible` are workflows that n8n could not run. `unexpected` is any other error',
+				),
 		}),
 	},
 	AGENT_RUN_USED_KNOWLEDGE: {
@@ -1317,10 +1382,10 @@ export const AGENTS_TELEMETRY = defineTelemetryEvents({
 	USER_SELECTED_N8N_CHAT_AGENT: {
 		name: 'User selected n8n chat agent',
 		description:
-			'The user picked a published agent to chat with over n8n Chat, from a card, the agents library, or the chat-page agent picker dropdown.',
+			'The user picked a published agent to chat with over n8n Chat, from a card or the agents library.',
 		properties: z.object({
 			agent_id: z.string(),
-			source: z.enum(['card', 'library', 'dropdown']),
+			source: z.enum(['card', 'library']),
 			variant: n8nChatVariant,
 			push_ref: pushRef,
 		}),

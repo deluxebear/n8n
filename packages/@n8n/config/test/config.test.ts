@@ -113,6 +113,7 @@ describe('GlobalConfig', () => {
 				destroyTimeoutMs: 10_000,
 				idleTimeoutMs: 30_000,
 				statementTimeoutMs: 5 * 60 * 1000,
+				sessionSettingsMode: 'per-query',
 				maxConnectionLifetimeMs: 60 * 60 * 1000,
 				keepAlive: true,
 				keepAliveInitialDelayMs: 10_000,
@@ -211,6 +212,7 @@ describe('GlobalConfig', () => {
 			override: {},
 		},
 		activityLog: {
+			enabled: true,
 			retentionDays: 0,
 			maxEntries: 1_000,
 		},
@@ -267,6 +269,7 @@ describe('GlobalConfig', () => {
 			publicationOutboxCleanupIntervalSeconds: 1200,
 			publicationOutboxCleanupBatchSize: 1000,
 			publicationReconcileIntervalSeconds: 10,
+			callableMaxConcurrentRuns: 20,
 			autosaveDisabled: false,
 			groupsWithTriggersEnabled: false,
 			groupsWithManyBoundariesEnabled: false,
@@ -310,6 +313,7 @@ describe('GlobalConfig', () => {
 				includeMcpPostSaveMetrics: false,
 				workflowPublicationMetricInterval: 60,
 				includeExecutionLedgerMetrics: false,
+				includeExecutionLimitsMetrics: false,
 			},
 			additionalNonUIRoutes: '',
 			agentWebhook: 'agent-webhook',
@@ -319,7 +323,7 @@ describe('GlobalConfig', () => {
 			formTest: 'form-test',
 			formWaiting: 'form-waiting',
 			mcp: 'mcp',
-			mcpAppsEnabled: false,
+			mcpAppsEnabled: true,
 			mcpBuilderEnabled: true,
 			mcpMaxRegisteredClients: 5000,
 			mcpTest: 'mcp-test',
@@ -365,7 +369,7 @@ describe('GlobalConfig', () => {
 		},
 		instanceAi: {
 			workflowSuggestionsEnabled: true,
-			assistantAgentEnabled: false,
+			assistantAgentEnabled: true,
 			model: 'anthropic/claude-opus-5-5',
 			modelUrl: '',
 			modelRequestLabels: false,
@@ -406,13 +410,12 @@ describe('GlobalConfig', () => {
 			confirmationTimeout: 86_400_000,
 			runDebugEnabled: false,
 			thinkingEnabled: true,
-			canvasNodeContextEnabled: false,
 			promptVersion: '',
 			nodeUsageEnabled: false,
-			folderExplorationEnabled: false,
 			maxConcurrentRuns: -1,
 			maxConcurrentRunsPerUser: -1,
 			maxConcurrentSubAgents: -1,
+			unpublishedWorkflowsReminderIntervalMinutes: 4320,
 			observationMaxWindowTokens: 200_000,
 			observationLogPlacement: 'message',
 			observationFailurePolicy: 'retry',
@@ -544,7 +547,7 @@ describe('GlobalConfig', () => {
 			taskTimeoutSeconds: 300,
 			misfireGraceSeconds: 60,
 			durableCursorsEnabled: true,
-			enabledForSystemTasks: false,
+			enabledForSystemTasks: true,
 			enabledForAgentTasks: false,
 			ownerReconciliationEnabled: true,
 			ownerReconciliationIntervalSeconds: 900,
@@ -782,6 +785,7 @@ describe('GlobalConfig', () => {
 			tracingEnabled: true,
 			tracingRecordInputs: true,
 			tracingRecordOutputs: true,
+			allowReportingTraces: false,
 			modules: [],
 			humanReviewEnabled: false,
 			backgroundTasksEnabled: false,
@@ -791,6 +795,7 @@ describe('GlobalConfig', () => {
 			sandboxSnapshot: 'daytonaio/sandbox:0.8.0',
 			sandboxTimeout: 300000,
 			sandboxEphemeral: false,
+			sandboxEgressPolicy: 'opt-in',
 			maxGeneratedFileSizeMb: 50,
 			maxGeneratedFileCount: 100,
 			maxGeneratedTotalMb: 500,
@@ -846,6 +851,15 @@ describe('GlobalConfig', () => {
 		const config = Container.get(GlobalConfig);
 
 		expect(config.agents.tracingRecordOutputs).toBe(false);
+	});
+
+	it('should parse N8N_AGENTS_ALLOW_REPORTING_TRACES from env variables', () => {
+		process.env = {
+			N8N_AGENTS_ALLOW_REPORTING_TRACES: 'true',
+		};
+		const config = Container.get(GlobalConfig);
+
+		expect(config.agents.allowReportingTraces).toBe(true);
 	});
 
 	it('should parse N8N_AGENTS_AI_SANDBOX_SNAPSHOT from env variables', () => {

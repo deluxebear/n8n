@@ -24,6 +24,7 @@ import {
 } from '@n8n/api-types';
 import { LicenseState, Logger } from '@n8n/backend-common';
 import { EventService, ProjectScopeService } from '@n8n/backend-services';
+import { AgentsConfig } from '@n8n/config';
 import {
 	In,
 	isUniqueConstraintError,
@@ -73,6 +74,7 @@ import { AgentSkillRefsService } from './agent-skill-refs.service';
 import { AgentTestChatService } from './agent-test-chat.service';
 import { AgentsSettingsService } from './agents-settings.service';
 import { Agent, type ProjectAgent } from './entities/agent.entity';
+import { ChatIntegrationRegistry } from './integrations/agent-chat-integration';
 import { ChatIntegrationService } from './integrations/chat-integration.service';
 import { N8nChatFlagService } from './integrations/platforms/n8n-chat/n8n-chat-flag.service';
 import { composeJsonConfig, decomposeJsonConfig } from './json-config/agent-config-composition';
@@ -197,6 +199,7 @@ export class AgentsService {
 		private readonly folderService: FolderService,
 		private readonly licenseState: LicenseState,
 		private readonly agentServiceAccount: AgentServiceAccountService,
+		private readonly agentsConfig: AgentsConfig,
 	) {}
 
 	/**
@@ -286,10 +289,18 @@ export class AgentsService {
 				...(options.tools ? { tools: options.tools as Agent['tools'] } : {}),
 				versionId: uuid(),
 				availableInMCP: options.availableInMCP ?? false,
+				collectTraces: this.agentsConfig.allowReportingTraces,
 			}),
 			{ projectId },
 		);
 		const prepared = await this.prepareAgentCreation(agent, schemaConfig, options);
+		if (options.config === undefined) {
+			await this.agentSkillRefs.assertCanReadNewSkillMentions(
+				prepared.skillRefs,
+				options.skills ?? {},
+				options.user ?? options.skillCreator ?? null,
+			);
+		}
 		let savedRefs: AgentSkillRefs;
 		try {
 			savedRefs = await this.insertAgent(agent, prepared.skillRefs, options);
@@ -500,6 +511,8 @@ export class AgentsService {
 				integrations,
 				tools: definition.tools,
 				availableInMCP: metadata?.availableInMCP ?? false,
+				// Only the package importer creates from a definition. The new owner opts in.
+				collectTraces: false,
 				versionId: uuid(),
 				activeVersionId: null,
 				setupCompletedAt: null,
@@ -1063,6 +1076,8 @@ export class AgentsService {
 
 		this.runtimeCacheService.clearRuntimes(agentId);
 
+		await this.removeDeletedAgentIntegrations(agent, actor);
+
 		await this.subAgentCleanupService.removeSubAgentFromParents(agentId, agentProjectId);
 
 		this.eventService.emit('agent-deleted', { agentId, projectId: agentProjectId });
@@ -1189,6 +1204,34 @@ export class AgentsService {
 				agentId,
 				error: error instanceof Error ? error.message : error,
 			});
+		}
+	}
+
+	private async removeDeletedAgentIntegrations(agent: ProjectAgent, actor: User): Promise<void> {
+		const registry = Container.get(ChatIntegrationRegistry);
+		for (const integration of agent.integrations ?? []) {
+			try {
+				const warning = await registry.get(integration.type)?.onRemove?.({
+					agentId: agent.id,
+					projectId: agent.projectId,
+					credentialId: integration.credentialId,
+					user: actor,
+					deleteExternalResource: true,
+				});
+				if (warning) {
+					this.logger.warn('Integration cleanup left resources behind on agent delete', {
+						agentId: agent.id,
+						type: integration.type,
+						warning,
+					});
+				}
+			} catch (error) {
+				this.logger.warn('Failed to remove integration on agent delete', {
+					agentId: agent.id,
+					type: integration.type,
+					error: error instanceof Error ? error.message : error,
+				});
+			}
 		}
 	}
 

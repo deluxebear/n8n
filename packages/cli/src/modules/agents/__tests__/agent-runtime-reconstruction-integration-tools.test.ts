@@ -1,4 +1,5 @@
 import type { BuiltTool, Tool } from '@n8n/agents';
+import type { WorkflowsInSkillsFlagGate } from '@/modules/skills';
 import type { FolderService } from '@/services/folder.service';
 import type { AgentPublishHistoryRepository } from '../repositories/agent-publish-history.repository';
 import { SlackIntegration } from '../integrations/platforms/slack/slack-integration';
@@ -17,7 +18,7 @@ import { N8N_CHAT_INTEGRATION_TYPE, type AgentJsonConfig } from '@n8n/api-types'
 import type { Logger } from '@n8n/backend-common';
 import type { CustomFetch, HttpTransport, OutboundHttp } from '@n8n/backend-network';
 import { mockLogger } from '@n8n/backend-test-utils';
-import type { AiConfig, GlobalConfig } from '@n8n/config';
+import type { AgentsConfig, AiConfig, GlobalConfig } from '@n8n/config';
 import type {
 	AgentExecutionStatisticsRepository,
 	TransactionRunner,
@@ -169,6 +170,7 @@ function makeRuntimeReconstructionService(
 		mock<AgentKnowledgeUsageTracker>(),
 		makeKnowledgeAvailabilityService(),
 		mock<AgentSandboxFilesService>(),
+		mock<WorkflowsInSkillsFlagGate>(),
 	);
 }
 
@@ -372,6 +374,8 @@ describe('AgentRuntimeReconstructionService integration tools', () => {
 			skillRefs,
 			// No enforcement implementation is registered, so every evaluation comes back clear.
 			new AgentPolicyService(new PolicyEnforcementService()),
+			mock<WorkflowsInSkillsFlagGate>(),
+			mock<WorkflowFinderService>(),
 		);
 		agentPublishService = new AgentPublishService(
 			logger,
@@ -425,6 +429,7 @@ describe('AgentRuntimeReconstructionService integration tools', () => {
 			mock<FolderService>(),
 			mock(),
 			mock<AgentServiceAccountService>(),
+			mock<AgentsConfig>({ allowReportingTraces: false }),
 		);
 		service = agentExecutionOrchestratorService;
 		markSharedTestSetupAsUsed(

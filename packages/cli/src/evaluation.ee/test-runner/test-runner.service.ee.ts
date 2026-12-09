@@ -616,6 +616,7 @@ export class TestRunnerService {
 				const config = await this.evaluationConfigRepository.findByIdAndWorkflowId(
 					options.evaluationConfigId,
 					workflowId,
+					{},
 				);
 				if (!config) {
 					configLookupErrorCode = TestRunErrorCode.EVALUATION_CONFIG_NOT_FOUND;
@@ -1098,6 +1099,7 @@ export class TestRunnerService {
 						await this.evaluationCollectionRepository.updateInsightsCache(
 							testRun.collectionId,
 							null,
+							{},
 						);
 					} catch (cacheError) {
 						this.logger.warn('Failed to bust eval-collection insights cache', {

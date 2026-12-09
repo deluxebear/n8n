@@ -1,5 +1,11 @@
 import { Logger } from '@n8n/backend-common';
-import { AgentsConfig, GlobalConfig } from '@n8n/config';
+import {
+	AgentsConfig,
+	GlobalConfig,
+	isHumanReviewEnabled,
+	setHumanReviewFlagResolver,
+} from '@n8n/config';
+import { HUMAN_REVIEW_MODULE } from '@n8n/constants';
 import type { ModuleInterface, SystemTaskClass } from '@n8n/decorators';
 import { BackendModule } from '@n8n/decorators';
 import { Container } from '@n8n/di';
@@ -8,6 +14,10 @@ import { InstanceSettings } from 'n8n-core';
 @BackendModule({ name: 'agents' })
 export class AgentsModule implements ModuleInterface {
 	async init() {
+		const { AgentApprovalsFlagGate } = await import('./agent-approvals-flag-gate.js');
+		setHumanReviewFlagResolver(
+			async () => await Container.get(AgentApprovalsFlagGate).isFlagEnabled(),
+		);
 		const { registerApprovalRuntime } = await import('./approval/register-approval-runtime.js');
 		registerApprovalRuntime();
 		const { FolderContentService } = await import('@/services/folder-content.service.js');
@@ -47,6 +57,7 @@ export class AgentsModule implements ModuleInterface {
 		await import('./agent-memory.controller.js');
 		await import('./agent-publish.controller.js');
 		await import('./agent-chat.controller.js');
+		await import('./agent-test-run.controller.js');
 		await import('./system-agents/system-agent-chat.controller.js');
 		await import('./agent-integrations.controller.js');
 		await import('./approval/agent-hitl-channels.controller.js');
@@ -59,6 +70,7 @@ export class AgentsModule implements ModuleInterface {
 		await import('./agent-sandbox.controller.js');
 		await import('./agents-list.controller.js');
 		await import('./agent-mcp-access.controller.js');
+		await import('./agent-trace-collection.controller.js');
 		const { AgentsService } = await import('./agents.service.js');
 		Container.get(AgentsService);
 
@@ -274,16 +286,27 @@ export class AgentsModule implements ModuleInterface {
 		const config = Container.get(AgentsConfig);
 		const { AgentsSettingsService } = await import('./agents-settings.service.js');
 		const { AiService } = await import('@/services/ai.service.js');
+		const { SandboxSettingsService } = await import('@/services/sandbox-settings.service.js');
 		const { KnowledgeAvailabilityService } = await import(
 			'@/modules/knowledge/knowledge-availability.service.js'
 		);
 		const aiService = Container.get(AiService);
 		const proxyEnabled = aiService.isProxyEnabled();
+		const approvalsEnabled = await isHumanReviewEnabled(config);
+		const modules: string[] = [...config.modules];
+		// The editor and the node catalog match the human-review token.
+		if (approvalsEnabled && !modules.includes(HUMAN_REVIEW_MODULE)) {
+			modules.push(HUMAN_REVIEW_MODULE);
+		}
 		return {
 			enabled: await Container.get(AgentsSettingsService).getEnabled(),
-			modules: [...config.modules],
+			modules,
 			knowledgeBaseEnabled: Container.get(KnowledgeAvailabilityService).isFileKnowledgeEnabled(),
+			sandboxEnabled: Container.get(SandboxSettingsService).isAgentSandboxEnabled(),
+			sandboxEgressPolicy: config.sandboxEgressPolicy,
 			proxyEnabled,
+			// Collected traces go out through the proxy, so the setting is useless without it.
+			traceCollectionAllowed: config.allowReportingTraces && proxyEnabled,
 		};
 	}
 

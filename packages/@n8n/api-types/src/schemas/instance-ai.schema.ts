@@ -12,12 +12,7 @@ import { z } from 'zod';
 import type { AiPreferenceDto, AiPreferenceScope } from './ai-preference.schema';
 import { aiPreferenceScopeSchema } from './ai-preference.schema';
 import { assistantArtifactTypeSchema } from './assistant-thread-tabs.schema';
-import {
-	appNameSchema,
-	appNamespaceSchema,
-	appPreviewElementSchema,
-	appVisibilitySchema,
-} from './app.schema';
+import { appNameSchema, appNamespaceSchema, appPreviewElementSchema } from './app.schema';
 import { MAX_APP_BINDINGS } from './app-binding.schema';
 import { folderNameSchema } from './folder.schema';
 import type { McpRegistryServerIconResponse } from './mcp-registry.schema';
@@ -451,6 +446,11 @@ export const instanceContextAbsenceReasonSchema = z.enum(['disabled', 'empty', '
 
 export type InstanceContextAbsenceReason = z.infer<typeof instanceContextAbsenceReasonSchema>;
 
+/** How much a turn used the Assistant, from the tools that returned a result. */
+export const assistantUsageTierSchema = z.enum(['none', 'broad', 'strict']);
+
+export type AssistantUsageTier = z.infer<typeof assistantUsageTierSchema>;
+
 export const instanceContextInjectionSchema = z.discriminatedUnion('state', [
 	z.object({
 		state: z.literal('injected'),
@@ -824,17 +824,33 @@ export const instanceGatewayResourceDecisionSchema = z.enum([
 	'denyOnce',
 	'allowOnce',
 	'allowForSession',
+	/** Open the site with the user's saved login for it. Only for `host-with-saved-login`. */
+	'allowWithSavedLogin',
+	/** Open the site with a new, blank login profile. Only for `host-with-saved-login`. */
+	'allowWithoutSavedLogin',
 ]);
 export type InstanceGatewayResourceDecision = z.infer<typeof instanceGatewayResourceDecisionSchema>;
 
 export const gatewayConfirmationRequiredWirePayloadSchema = z.object({
 	toolGroup: z.string(),
-	/** What resource the approval is for: a site to open (`host`) or a credential to save (`credential-write`). */
-	kind: z.enum(['host', 'credential-write']).optional(),
+	/**
+	 * What the approval is for: a site to open (`host`), a site to open where the user has a saved
+	 * login (`host-with-saved-login`), or a credential to save (`credential-write`).
+	 */
+	kind: z.enum(['host', 'host-with-saved-login', 'credential-write']).optional(),
 	resource: z.string(),
 	description: z.string(),
 	/** Available decision options. */
 	options: z.array(z.string()),
+	/** The user's saved login for the site. Only for `host-with-saved-login`. */
+	savedLogin: z
+		.object({
+			/** The site of the saved login, for example "google.com" for "mail.google.com". */
+			domain: z.string(),
+			/** ISO date. */
+			savedAt: z.string(),
+		})
+		.optional(),
 });
 
 export type GatewayConfirmationRequiredWirePayload = z.infer<
@@ -914,7 +930,6 @@ const appBlueprintBindingSchema = z.discriminatedUnion('status', [
 export const appBlueprintSchema = z.object({
 	name: appNameSchema,
 	namespace: appNamespaceSchema,
-	visibility: appVisibilitySchema,
 	description: z.string().trim().min(1).max(500),
 	theme: z.enum(['light', 'dark', 'both']),
 	bindings: z.array(appBlueprintBindingSchema).max(MAX_APP_BINDINGS).optional(),
@@ -927,12 +942,6 @@ export const appBlueprintResumeSchema = z.object({
 	blueprint: appBlueprintSchema,
 });
 export type AppBlueprintResume = z.infer<typeof appBlueprintResumeSchema>;
-
-/** Field problems that reopen the blueprint card instead of creating the app. */
-export const appBlueprintErrorsSchema = z.object({
-	namespace: z.enum(['taken']).optional(),
-});
-export type AppBlueprintErrors = z.infer<typeof appBlueprintErrorsSchema>;
 
 export const instanceAiTargetApprovalSchema = z.object({
 	toolName: z.string(),
@@ -1073,9 +1082,6 @@ export const confirmationRequestPayloadSchema = z.object({
 	appBlueprint: appBlueprintSchema
 		.optional()
 		.describe('Proposed app for the editable blueprint card (inputType=app-blueprint)'),
-	appBlueprintErrors: appBlueprintErrorsSchema
-		.optional()
-		.describe('Field errors from a rejected blueprint, shown on the reopened card'),
 });
 export type InstanceAiConfirmationRequestPayload = z.infer<typeof confirmationRequestPayloadSchema>;
 
@@ -1241,7 +1247,9 @@ export interface InstanceAiBrowserCreateLinkResponse {
  * - `live`: a session is open. The link lets anyone who has it control the browser, so the
  *   client keeps it in memory only. `windowId` names the window the link shows, so the client
  *   can tell a new window from a new link to the same one. `userHasTakenOver` is set after the
- *   user clicked "Take over", until they give control back.
+ *   user clicked "Take over", until they give control back. `loginProfile` is where the session
+ *   keeps its sign-ins: `domain` is its site, and `savedAt`, an ISO date, is set once it is saved.
+ *   `willBeSavedOnSessionEnd` is set once the user chose to save it.
  * - `starting`: a session is opening.
  * - `no-session`: the task runs, but the agent has not opened a session yet.
  * - `disconnected`: the session closed while the task runs. The agent can open a new one.
@@ -1249,7 +1257,13 @@ export interface InstanceAiBrowserCreateLinkResponse {
  *   task runs on another main, or it is not the user's.
  */
 export type InstanceAiCloudBrowserLiveViewResponse =
-	| { status: 'live'; liveViewUrl: string; windowId: string; userHasTakenOver?: boolean }
+	| {
+			status: 'live';
+			liveViewUrl: string;
+			windowId: string;
+			userHasTakenOver?: boolean;
+			loginProfile?: { domain: string; savedAt?: string; willBeSavedOnSessionEnd?: boolean };
+	  }
 	| { status: 'starting' }
 	| { status: 'no-session' }
 	| { status: 'disconnected'; reason: 'connectionLost' | 'idleTimeout' | 'userControlTimeout' }
@@ -1267,6 +1281,12 @@ export const tasksUpdatePayloadSchema = z.object({
 
 /** Host event of an Assistant agent turn with the temporary workflows that the turn end archived. */
 export const ASSISTANT_WORKFLOWS_ARCHIVED_EVENT = 'workflows-archived';
+
+/**
+ * Transient host event of an Assistant agent turn: the id of the run that the
+ * turn belongs to. The turns that resume a card keep the id of their run.
+ */
+export const ASSISTANT_RUN_EVENT = 'assistant-run';
 
 export const workflowsArchivedPayloadSchema = z.object({
 	workflowIds: z.array(z.string()),
@@ -1767,8 +1787,26 @@ export type InstanceAiAppSubject = z.infer<typeof instanceAiAppSubjectSchema>;
 export const instanceAiAgentSubjectSchema = instanceAiAgentAttachmentSchema;
 export type InstanceAiAgentSubject = z.infer<typeof instanceAiAgentSubjectSchema>;
 
+export const INSTANCE_AI_MCP_SERVER_TARGET_METADATA_KEY = 'instanceAiMcpServerTarget';
+
+export const instanceAiMcpServerTargetSchema = z.object({
+	serverId: z.string().uuid(),
+	projectId: z.string().min(1),
+	name: z.string().max(255).optional(),
+});
+export type InstanceAiMcpServerTarget = z.infer<typeof instanceAiMcpServerTargetSchema>;
+
+/** A custom MCP server that its page hands off to a thread. A thread works on one server. */
+export const instanceAiMcpServerSubjectSchema = z.object({
+	type: z.literal('mcpServer'),
+	id: z.string().uuid(),
+	projectId: z.string().min(1).max(64),
+	name: z.string().max(255).optional(),
+});
+export type InstanceAiMcpServerSubject = z.infer<typeof instanceAiMcpServerSubjectSchema>;
+
 /**
- * The resource of the page that opened a thread: an agent or an app. The
+ * The resource of the page that opened a thread: an agent, an app, or a custom MCP server. The
  * Assistant agent binds it in the thread metadata, so its tools work on that
  * resource and the page finds the thread again. Only the subject binds a thread:
  * an attached or mentioned resource is a reference for one turn. Add a
@@ -1777,6 +1815,7 @@ export type InstanceAiAgentSubject = z.infer<typeof instanceAiAgentSubjectSchema
 export const instanceAiThreadSubjectSchema = z.discriminatedUnion('type', [
 	instanceAiAgentSubjectSchema,
 	instanceAiAppSubjectSchema,
+	instanceAiMcpServerSubjectSchema,
 ]);
 export type InstanceAiThreadSubject = z.infer<typeof instanceAiThreadSubjectSchema>;
 
@@ -1864,11 +1903,23 @@ export type InstanceAiCredentialHandoffContext = z.infer<
 	typeof instanceAiCredentialHandoffContextSchema
 >;
 
+/** Most sessions that one agent-preview hand-off can carry. */
+export const AGENT_PREVIEW_HANDOFF_MAX_SESSIONS = 50;
+
 export const instanceAiAgentPreviewHandoffContextSchema = z.object({
 	source: z.literal('agent-preview'),
 	agentId: z.string().min(1).max(128),
 	threadId: z.string().min(1).max(128),
 	executionId: z.string().min(1).max(64).optional(),
+	/**
+	 * More sessions of the same agent for the Assistant to read with `agent-context`.
+	 * Includes `threadId` when set. Used to diagnose several flagged sessions in one turn.
+	 */
+	threadIds: z
+		.array(z.string().min(1).max(128))
+		.min(1)
+		.max(AGENT_PREVIEW_HANDOFF_MAX_SESSIONS)
+		.optional(),
 	/** Display-only — the target agent's name, surfaced in the context chip. */
 	agentName: z.string().max(128).optional(),
 	/** Display-only — the target agent's personalisation icon, surfaced in the context chip. */
@@ -1921,11 +1972,69 @@ export type InstanceAiMigrationReportHandoffContext = z.infer<
 	typeof instanceAiMigrationReportHandoffContextSchema
 >;
 
+// Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
+/**
+ * How close an unpublished workflow is to running on its own, from its last test run
+ * (the last full run, or else the last run of single steps):
+ * - `ready`: it has a real trigger, and a full run of the current version passed without pinned data
+ * - `needsTest`: it has a real trigger and a run passed, but it needs one more full test: only
+ *   single steps ran, it changed after the run, or it has pinned data
+ * - `manualOnly`: it has only a manual trigger and the run passed
+ * - `failed`: the run failed
+ */
+export const UNPUBLISHED_WORKFLOWS_REMINDER_WORKFLOW_STATUSES = [
+	'ready',
+	'needsTest',
+	'manualOnly',
+	'failed',
+] as const;
+export type UnpublishedWorkflowsReminderWorkflowStatus =
+	(typeof UNPUBLISHED_WORKFLOWS_REMINDER_WORKFLOW_STATUSES)[number];
+
+/** The PostHog flag of the unpublished workflows reminder experiment. The editor and the server read it. */
+export const UNPUBLISHED_WORKFLOWS_REMINDER_FLAG = '160_unpublished_workflows_reminder';
+
+/** A workflow that the unpublished workflows reminder can offer. */
+export interface UnpublishedWorkflowsReminderCandidate {
+	id: string;
+	name: string;
+	/** ISO date. */
+	updatedAt: string;
+	status: UnpublishedWorkflowsReminderWorkflowStatus;
+	/** ISO date of the test run that decided the status. */
+	testedAt: string;
+}
+
+export interface UnpublishedWorkflowsReminderCandidatesResponse {
+	workflows: UnpublishedWorkflowsReminderCandidate[];
+	/** The user had a successful production run of a workflow before this check. */
+	userActivated: boolean;
+}
+
+/** The workflows that the last modal showed, with their current status, in the order of the modal. */
+export interface UnpublishedWorkflowsReminderShownResponse {
+	workflows: UnpublishedWorkflowsReminderCandidate[];
+}
+
+/**
+ * Opens the Assistant on one workflow from the unpublished workflows reminder.
+ * The server reads the status of the workflow itself.
+ */
+export const instanceAiUnpublishedWorkflowsReminderHandoffContextSchema = z.object({
+	source: z.literal('unpublished-workflows-reminder'),
+	workflowId: z.string().min(1).max(64),
+});
+export type InstanceAiUnpublishedWorkflowsReminderHandoffContext = z.infer<
+	typeof instanceAiUnpublishedWorkflowsReminderHandoffContextSchema
+>;
+// EOF Experiment cleanup
+
 export const instanceAiHandoffContextSchema = z.discriminatedUnion('source', [
 	instanceAiCredentialHandoffContextSchema,
 	instanceAiAgentPreviewHandoffContextSchema,
 	instanceAiSetupPanelExecuteHandoffContextSchema,
 	instanceAiMigrationReportHandoffContextSchema,
+	instanceAiUnpublishedWorkflowsReminderHandoffContextSchema, // Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
 ]);
 export type InstanceAiHandoffContext = z.infer<typeof instanceAiHandoffContextSchema>;
 
@@ -2004,10 +2113,47 @@ export class InstanceAiCorrectTaskRequest extends Z.class({
 	message: z.string().min(1),
 }) {}
 
-/** The user hands a cloud browser back to its agent, with what they changed. */
+/**
+ * The user hands a cloud browser back to its agent, with what they changed. `shouldSaveLogin`
+ * determines whether the login should be saved, after asking the user.
+ */
 export class InstanceAiCloudBrowserReturnControlRequest extends Z.class({
 	note: z.string().trim().max(2000).optional(),
+	shouldSaveLogin: z.boolean().optional(),
 }) {}
+
+/**
+ * The browser is back with its agent. `loginWillBeSaved` is false when the user did not ask to
+ * save the login, or when the server could not tell where they signed in.
+ */
+export interface InstanceAiCloudBrowserReturnControlResponse {
+	ok: true;
+	loginWillBeSaved: boolean;
+}
+
+/** A login the user saved in the cloud browser, for one site. Dates are ISO strings. */
+export interface InstanceAiSavedLogin {
+	id: string;
+	/** The registrable domain the login is for, for example "linkedin.com". */
+	domain: string;
+	savedAt: string;
+	lastUsedAt: string;
+}
+
+export interface InstanceAiSavedLoginsResponse {
+	savedLogins: InstanceAiSavedLogin[];
+}
+
+/**
+ * The login the user can save now, before they give control back. `domain` is the site of the
+ * login. It is not set when the user cannot save a login, for example when the current page is on
+ * another site.
+ */
+export interface InstanceAiCloudBrowserLoginToSaveResponse {
+	domain?: string;
+	/** ISO date of the user's saved login for the site, which a save replaces. */
+	replacesSavedLoginFrom?: string;
+}
 
 /**
  * Entry-point taxonomy for Instance AI thread creation. Every new entry point
@@ -2024,12 +2170,16 @@ export class InstanceAiCloudBrowserReturnControlRequest extends Z.class({
  * - `credentials_list` — credential setup help from the credentials list
  * - `agent_builder_page` — Instance AI hand-off from the agent builder
  * - `app_builder_page` — Instance AI hand-off from the app builder
+ * - `mcp_server_page` — the Assistant panel or hand-off of a custom MCP server page
  * - `agent_preview` — send a preview chat session to Instance AI
  * - `self_healing_result` — continue from a saved Assistant report in the Inbox
  * - `migration_report`: fix one finding of the major-version migration report
+ * - `unpublished_workflows_reminder` — a workflow button in the unpublished workflows reminder (modal or workflow card).
+ *   Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
  * - `assistant_page` — first message typed on the Instance AI empty/home page
  * - `onboarding` — seeded "Welcome to n8n" thread for a new user; the greeting is stored before the first user turn
  * - `preferences_empty_state` — "Suggest preferences" on the empty AI preferences page
+ * - `empty_canvas_composer` — prompt sent from the composer on an empty canvas (experiment 158)
  * - `evals` — Instance AI evaluation harness / offline eval runners
  * - `playwright` — Playwright E2E helpers that create threads via the REST API
  * Experiment cleanup: remove with openWorkflowInAssistant.
@@ -2047,12 +2197,15 @@ export const INSTANCE_AI_THREAD_SOURCES = [
 	'credentials_list',
 	'agent_builder_page',
 	'app_builder_page',
+	'mcp_server_page',
 	'agent_preview',
 	'self_healing_result',
 	'migration_report',
+	'unpublished_workflows_reminder', // Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
 	'assistant_page',
 	'onboarding',
 	'preferences_empty_state', // Experiment cleanup (127_preferences_empty_state)
+	'empty_canvas_composer', // Experiment cleanup (158_build_manually_by_default)
 	// Experiment cleanup: remove with openWorkflowInAssistant.
 	'workflow_list_auto',
 	'workflow_list_button',
@@ -2090,6 +2243,8 @@ export type InstanceAiThreadSourcePersisted =
  *   change request, dropped into the composer
  * - `handoff_migration_report`: fix one migration report finding, from the
  *   finding row or after an automated migration left work behind
+ * - `handoff_unpublished_workflows_reminder` — get one workflow from the unpublished workflows reminder running
+ * - `cloud_onboarding_build` — a Cloud onboarding prompt the owner chooses to send or edit
  * - `template_adjustment` — "start from this template and help me adapt it",
  *   from the in-app template preview or an n8n.io deep link
  * - `template_example` — a featured example card on the empty state
@@ -2113,6 +2268,10 @@ export const INSTANCE_AI_PREFILL_TYPES = [
 	'handoff_setup_panel_execute',
 	'handoff_agent_change_request',
 	'handoff_migration_report',
+	'handoff_unpublished_workflows_reminder', // Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
+	// Experiment cleanup (162_onboarding_builds_prompt)
+	'cloud_onboarding_build',
+	// EOF Experiment cleanup
 	'template_adjustment',
 	'template_example',
 	'suggestion_catalog',
@@ -2120,6 +2279,8 @@ export const INSTANCE_AI_PREFILL_TYPES = [
 	'workflow_attachment_opener',
 	'contextual_followup',
 	'preferences_suggestion', // Experiment cleanup (127_preferences_empty_state)
+	'mcp_server_build_prompt',
+	'mcp_server_suggestion',
 ] as const;
 export type InstanceAiPrefillType = (typeof INSTANCE_AI_PREFILL_TYPES)[number];
 
@@ -2598,6 +2759,7 @@ const instanceAiPermissionsSchema = z.object({
 	createSkill: instanceAiPermissionModeSchema,
 	updateSkill: instanceAiPermissionModeSchema,
 	deleteSkill: instanceAiPermissionModeSchema,
+	deleteMcpServer: instanceAiPermissionModeSchema,
 });
 
 export type InstanceAiPermissions = z.infer<typeof instanceAiPermissionsSchema>;
@@ -2632,6 +2794,7 @@ export const DEFAULT_INSTANCE_AI_PERMISSIONS: InstanceAiPermissions = {
 	createSkill: 'require_approval',
 	updateSkill: 'require_approval',
 	deleteSkill: 'require_approval',
+	deleteMcpServer: 'require_approval',
 };
 
 /**
@@ -2666,6 +2829,8 @@ const BRANCH_READ_ONLY_SAFE_PERMISSIONS: ReadonlySet<keyof InstanceAiPermissions
 	'createSkill',
 	'updateSkill',
 	'deleteSkill',
+	// Source control does not carry custom MCP servers.
+	'deleteMcpServer',
 ]);
 
 /** Returns a copy of permissions with all write operations set to 'blocked',
@@ -3076,9 +3241,6 @@ export const CONFIG_EVALUATIONS_FLAG = '088_config_evaluations';
 /** Enabled arm of `CONFIG_EVALUATIONS_FLAG` (matches the editor-ui experiment). */
 export const CONFIG_EVALUATIONS_ENABLED_VARIANT = 'variant';
 
-/** Enables adding selected canvas nodes as chat context in the n8n Assistant */
-export const CANVAS_NODE_CONTEXT_FLAG = '104_canvas_aia_node_context';
-
 /** Enables workflow, node, and canvas group mentions in the n8n Assistant */
 export const AI_ASSISTANT_AT_MENTIONS_FLAG = '116_at_mentions_enabled';
 
@@ -3116,27 +3278,8 @@ export const INSTANCE_AI_SETUP_PANEL_ENABLED_VARIANT = 'variant';
  *  action and the `nodeTypes` filter on `list_workflows`. */
 export const INSTANCE_AI_NODE_USAGE_FLAG = '109_instance_ai_node_usage';
 
-/**
- * Rollout flag for folder exploration in Instance AI: folder attribution on
- * `list_workflows` rows plus `folderPath` / `folderId` / `recursive`
- * on that action. Off by default. PostHog owns cohort rollout;
- * `N8N_INSTANCE_AI_FOLDER_EXPLORATION_ENABLED` force-enables.
- */
-export const INSTANCE_AI_FOLDER_EXPLORATION_FLAG = '110_instance_ai_folder_exploration';
-
-/** Instance rollout gate for shared activity recording and retrieval. */
-export const INSTANCE_ACTIVITY_CONTEXT_FLAG = '114_instance_activity_context';
-
 /** Rollout gate for cloud browser use in the n8n Assistant. */
 export const INSTANCE_AI_CLOUD_BROWSER_FLAG = '129_instance_ai_cloud_browser';
-
-/**
- * `110_instance_ai_folder_exploration` is multivariate — the enabled arm is a
- * variant string, not a boolean. The flag names its on-arm `test` rather than
- * the `variant` the other Instance AI experiments use, so this constant tracks
- * the flag's own spelling.
- */
-export const INSTANCE_AI_FOLDER_EXPLORATION_ENABLED_VARIANT = 'test';
 
 /**
  * Records a credential field that was rewritten (e.g. routed to the eval wire
@@ -3776,3 +3919,27 @@ export type InstanceAiAgentFeedbackCategory =
 export const INSTANCE_AI_AGENT_FEEDBACK_SEVERITIES = ['blocked', 'workaround', 'minor'] as const;
 export type InstanceAiAgentFeedbackSeverity =
 	(typeof INSTANCE_AI_AGENT_FEEDBACK_SEVERITIES)[number];
+
+/**
+ * Input of the `send_feedback` tool. The n8n Assistant and n8n Agents share it,
+ * so the model sees the same guidance on both.
+ */
+export const agentFeedbackToolInputSchema = z.object({
+	category: z
+		.enum(INSTANCE_AI_AGENT_FEEDBACK_CATEGORIES)
+		.describe(
+			'unsure = no source tells you how to do this. bug = a tool or n8n behaved wrong. missing_capability = n8n or a tool cannot do what the user needs. confusing_tool = a tool description or result misled you.',
+		),
+	severity: z
+		.enum(INSTANCE_AI_AGENT_FEEDBACK_SEVERITIES)
+		.describe(
+			'blocked = you cannot complete the task. workaround = you continued another way. minor = small friction.',
+		),
+	summary: z
+		.string()
+		.min(1)
+		.describe(
+			'One to three sentences: the goal, what you tried, and where you got stuck. Do not include credentials, personal data, or data copied from the user.',
+		),
+	toolName: z.string().optional().describe('The tool that the report is about, if any'),
+});

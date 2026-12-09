@@ -104,6 +104,7 @@ import { useProjectsStore } from '@/features/collaboration/projects/projects.sto
 import { useTypeAvailability } from '@n8n/frontend-module-type-availability-policies';
 import { EngineV2CompatibilityButton } from '@n8n/frontend-module-engine-v2';
 import { useWorkflowEngineV2Compatibility } from '@/app/composables/useWorkflowEngineV2Compatibility';
+import EngineV2CompatibilityFindings from '@/app/components/EngineV2CompatibilityFindings.vue';
 import { useNodeHelpers } from '@/app/composables/useNodeHelpers';
 import { useUsersStore } from '@n8n/stores/users.store';
 
@@ -118,6 +119,9 @@ import { isChatNode } from '@/app/utils/aiUtils';
 import CanvasStopCurrentExecutionButton from '@/features/workflows/canvas/components/elements/buttons/CanvasStopCurrentExecutionButton.vue';
 import CanvasStopWaitingForWebhookButton from '@/features/workflows/canvas/components/elements/buttons/CanvasStopWaitingForWebhookButton.vue';
 import { nodeViewEventBus } from '@/app/event-bus';
+// Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
+import { useUnpublishedWorkflowsReminderRouteAction } from '@/experiments/unpublishedWorkflowsReminder/composables/useUnpublishedWorkflowsReminderRouteAction';
+// EOF Experiment cleanup
 import type { PinDataSource } from '@/app/composables/usePinnedData';
 import { useClipboard } from '@n8n/composables/useClipboard';
 import { useDeviceSupport } from '@n8n/composables/useDeviceSupport';
@@ -133,6 +137,10 @@ import { useWorkflowSaving } from '@/app/composables/useWorkflowSaving';
 import { usePostMessageControls } from '@/app/composables/usePostMessageHandler';
 import { useBuilderStore } from '@/features/ai/assistant/builder.store';
 import { useMcpJsonNudgeTrigger } from '@/experiments/mcpJsonNudge/composables/useMcpJsonNudgeTrigger';
+// Experiment cleanup (158_build_manually_by_default)
+import { useBuildManuallyByDefaultStore } from '@/experiments/buildManuallyByDefault/stores/buildManuallyByDefault.store';
+import { useInstanceAiReady } from '@/features/ai/instanceAi/composables/useInstanceAiAvailability';
+// EOF Experiment cleanup
 import KeyboardShortcutTooltip from '@/app/components/KeyboardShortcutTooltip.vue';
 import { useWorkflowExtraction } from '@/app/composables/useWorkflowExtraction';
 import { useAgentRequestStore } from '@n8n/stores/useAgentRequestStore';
@@ -175,6 +183,13 @@ const LazyNodeCreation = defineAsyncComponent(
 	async () => await import('@/features/shared/nodeCreator/views/NodeCreation.vue'),
 );
 
+// Experiment cleanup (158_build_manually_by_default)
+const LazyEmptyCanvasComposer = defineAsyncComponent(
+	async () =>
+		await import('@/experiments/buildManuallyByDefault/components/EmptyCanvasComposer.vue'),
+);
+// EOF Experiment cleanup
+
 const LazyNodeDetailsView = defineAsyncComponent(
 	async () => await import('@/features/ndv/shared/views/NodeDetailsView.vue'),
 );
@@ -214,7 +229,7 @@ const workflowDocumentStore = injectWorkflowDocumentStore();
 const workflowExecutionState = computed(() =>
 	useWorkflowExecutionStateStore(workflowDocumentStore.value.documentId),
 );
-const { reasons: engineV2Reasons } = useWorkflowEngineV2Compatibility();
+const { groups: engineV2Groups } = useWorkflowEngineV2Compatibility();
 const workflowsListStore = useWorkflowsListStore();
 const sourceControlStore = useSourceControlStore();
 const settingsStore = useSettingsStore();
@@ -233,6 +248,10 @@ const { isFeatureEnabled: isEvaluationsWizardSidepanelEnabled } =
 	useEvaluationsWizardSidepanelExperiment();
 const builderStore = useBuilderStore();
 const mcpJsonNudgeTrigger = useMcpJsonNudgeTrigger();
+// Experiment cleanup (158_build_manually_by_default)
+const buildManuallyByDefaultStore = useBuildManuallyByDefaultStore();
+const isInstanceAiReady = useInstanceAiReady();
+// EOF Experiment cleanup
 const agentRequestStore = useAgentRequestStore();
 const logsStore = useLogsStore();
 const experimentalNdvStore = useExperimentalNdvStore();
@@ -338,7 +357,23 @@ const {
 	readOnly: externalReadOnly,
 	expandGroups: externalExpandGroups,
 	executionButtonType,
+	instanceAi: isInstanceAiEditorEnabled,
 } = useEditorContext();
+
+// Experiment cleanup (158_build_manually_by_default)
+// The composer starts an Assistant thread, so it needs the Instance AI entry point
+// and a finished Assistant setup. Other routes, such as a template import, fill the
+// canvas after it renders, so the composer would show and minimize at once.
+const showEmptyCanvasComposer = computed(
+	() =>
+		(route.name === VIEWS.NEW_WORKFLOW || route.name === VIEWS.WORKFLOW) &&
+		!isCanvasReadOnly.value &&
+		isInstanceAiEditorEnabled.value &&
+		isInstanceAiReady.value &&
+		buildManuallyByDefaultStore.isComposerVariant,
+);
+const isCanvasEmpty = computed(() => (workflowDocumentStore?.value?.allNodes ?? []).length === 0);
+// EOF Experiment cleanup
 
 const runWorkflowButtonType = computed(() =>
 	isDemoRoute.value ? 'secondary' : executionButtonType.value,
@@ -388,6 +423,14 @@ const isLogsPanelOpen = computed(() => logsStore.isOpen);
  * Initialization
  */
 
+// Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
+const unpublishedWorkflowsReminderRouteAction = useUnpublishedWorkflowsReminderRouteAction(
+	(targetWorkflowId) =>
+		workflowDocumentStore.value.workflowId === targetWorkflowId &&
+		workflowDocumentStore.value.hydrated,
+);
+// EOF Experiment cleanup
+
 function initializeRoute() {
 	// Open node panel if the route has a corresponding action
 	if (route.query.action === 'addEvaluationTrigger') {
@@ -412,6 +455,10 @@ function initializeRoute() {
 		});
 		evaluationsWizardSidepanelStore.open(0);
 	}
+
+	// Experiment cleanup (P-GROX-1813 unpublished workflows reminder)
+	unpublishedWorkflowsReminderRouteAction.handleRouteAction();
+	// EOF Experiment cleanup
 
 	// A test case seeded from the executions page hands off a pending execution
 	// via the wizard store, then navigates here. Open the Tests panel from the
@@ -2239,11 +2286,13 @@ onBeforeUnmount(() => {
 
 			<!-- An editable canvas shows the button above the node creator's toolbar instead. -->
 			<div
-				v-if="isCanvasReadOnly && engineV2Reasons.length > 0"
+				v-if="isCanvasReadOnly && engineV2Groups.length > 0"
 				:class="$style.canvasTopRightContainer"
 			>
-				<EngineV2CompatibilityButton :reasons="engineV2Reasons" :class="$style.canvasTopRight" />
+				<EngineV2CompatibilityButton :groups="engineV2Groups" :class="$style.canvasTopRight" />
 			</div>
+			<!-- One findings dialog for the pill, the Publish tooltip and workflow settings. -->
+			<EngineV2CompatibilityFindings :read-only="isCanvasReadOnly" />
 
 			<N8nCanvasCollaborationPill
 				v-if="collaborationStore.currentWriter && !collaborationStore.isCurrentTabWriter"
@@ -2261,6 +2310,11 @@ onBeforeUnmount(() => {
 				@stop="builderStore.abortStreaming"
 			/>
 
+			<!-- Experiment cleanup (158_build_manually_by_default) -->
+			<Suspense v-if="showEmptyCanvasComposer">
+				<LazyEmptyCanvasComposer :is-canvas-empty="isCanvasEmpty" />
+			</Suspense>
+			<!-- EOF Experiment cleanup -->
 			<Suspense>
 				<LazyNodeCreation
 					v-if="!isCanvasReadOnly"
@@ -2274,8 +2328,8 @@ onBeforeUnmount(() => {
 				>
 					<template #above-toolbar>
 						<EngineV2CompatibilityButton
-							v-if="engineV2Reasons.length > 0"
-							:reasons="engineV2Reasons"
+							v-if="engineV2Groups.length > 0"
+							:groups="engineV2Groups"
 						/>
 					</template>
 				</LazyNodeCreation>

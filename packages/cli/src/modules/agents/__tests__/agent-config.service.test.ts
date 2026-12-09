@@ -720,6 +720,7 @@ describe('AgentConfigService', () => {
 				id: 'guard_1',
 				stage: 'before' as const,
 				keywords: ['secret'],
+				response: 'block' as const,
 			};
 			const guardedConfig: AgentJsonConfig = {
 				...baseConfig,
