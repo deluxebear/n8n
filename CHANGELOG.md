@@ -1,3 +1,80 @@
+## [2.50.11](https://github.com/n8n-io/n8n/compare/n8n@2.50.10...n8n@2.50.11) (2026-12-14)
+
+
+### Bug Fixes
+
+* **core:** Always pass explicit HTTP and HTTPS agents in OAuth2 token ([#47207](https://github.com/n8n-io/n8n/issues/47207)) ([6338066](https://github.com/n8n-io/n8n/commit/6338066dd7eed22a0659bb13d6905d868b9ba388))
+* **core:** Hide headers used by built-in authentication in resume output of  the Wait node ([#47250](https://github.com/n8n-io/n8n/issues/47250)) ([92f233c](https://github.com/n8n-io/n8n/commit/92f233c086497373d3023a38e32eb85f6c8b4cd3))
+* **editor:** Add vertical spacing above credential help banner ([#47221](https://github.com/n8n-io/n8n/issues/47221)) ([6d63647](https://github.com/n8n-io/n8n/commit/6d6364738c71043960e35319535355cf2342611a))
+* **editor:** Prevent sign-in error notifications from stacking ([#47263](https://github.com/n8n-io/n8n/issues/47263)) ([d53e162](https://github.com/n8n-io/n8n/commit/d53e162f3e0c38091b1c4e1f15f60b544a8926d7))
+
+
+### Features
+
+* **core:** Hide headers used by built-in authentication in Form Trig… ([#47241](https://github.com/n8n-io/n8n/issues/47241)) ([830f4e9](https://github.com/n8n-io/n8n/commit/830f4e9481afb241c3c917405d0de9e88ed7611d))
+* **core:** Hide headers used by built-in authentication in webhook node output ([#47211](https://github.com/n8n-io/n8n/issues/47211)) ([14730d1](https://github.com/n8n-io/n8n/commit/14730d1ceb31ce2997bd42a2a3cb1dcd7bbfc1ce))
+
+
+## [2.50.10](https://github.com/n8n-io/n8n/compare/n8n@2.50.9...n8n@2.50.10) (2026-12-11)
+
+
+### Bug Fixes
+
+* **core, editor:** Log OAuth2 provider error details and show failure ([#46979](https://github.com/n8n-io/n8n/issues/46979)) ([28f5ce4](https://github.com/n8n-io/n8n/commit/28f5ce43a28d4be5e1fdd9fbb01c0d5da8fb9dc5))
+* **core, editor:** Remove the legacy expression fallback in the editor ([#47101](https://github.com/n8n-io/n8n/issues/47101)) ([4955848](https://github.com/n8n-io/n8n/commit/49558489b5e512057a37c64be89ace3104ec1970))
+* **core:** Stop an awaited sub-workflow when its parent is stopped ([#47023](https://github.com/n8n-io/n8n/issues/47023)) ([91bab6e](https://github.com/n8n-io/n8n/commit/91bab6eaeaee480d9845b44633fdfe8de0d45ac4))
+* **core:** Stop the sub-workflows of a waiting parent when it is stopped ([#47022](https://github.com/n8n-io/n8n/issues/47022)) ([d44073f](https://github.com/n8n-io/n8n/commit/d44073f84342a45673f83f636ae9a524ef498f17))
+* **core:** Upgrade cron-parser to 5.10.7 and cap cron expression ([#47106](https://github.com/n8n-io/n8n/issues/47106)) ([2b973d6](https://github.com/n8n-io/n8n/commit/2b973d6a0d654384e1800bbdba0ee39de74936ac))
+* **editor:** Keep native expression evaluation enabled when QuickJS ([#46847](https://github.com/n8n-io/n8n/issues/46847)) ([47d9d75](https://github.com/n8n-io/n8n/commit/47d9d75dd812cd3f1259f518c0058176a1571445))
+* **Microsoft SQL Node:** Update mssql to 12.8.4 and tedious to 20.4.4 ([#47004](https://github.com/n8n-io/n8n/issues/47004)) ([1623dba](https://github.com/n8n-io/n8n/commit/1623dbaedecf30efd3dc976e8ed8586bc6c15953))
+
+
+### Features
+
+* **core, editor:** Show preview not available when no expression ([#47059](https://github.com/n8n-io/n8n/issues/47059)) ([6487f39](https://github.com/n8n-io/n8n/commit/6487f3998e6628cdecab1fabe083c09804e81484))
+* **core:** Run a published agent as its service account ([#46992](https://github.com/n8n-io/n8n/issues/46992)) ([b98f12c](https://github.com/n8n-io/n8n/commit/b98f12c82d0828bf18825c8f9d74a009d1f21efb))
+* **core:** Send an audit event for each agent run ([#47007](https://github.com/n8n-io/n8n/issues/47007)) ([1bc2ea8](https://github.com/n8n-io/n8n/commit/1bc2ea8fbcbb6eee6bcaa47f87abd67069fdfbe1))
+
+
+### Performance Improvements
+
+* **core:** Evaluate $items() natively ([#47018](https://github.com/n8n-io/n8n/issues/47018)) ([5f4c838](https://github.com/n8n-io/n8n/commit/5f4c838df1367dc456804c1275aaac729e265d90))
+
+
+## [2.50.9](https://github.com/n8n-io/n8n/compare/n8n@2.50.8...n8n@2.50.9) (2026-12-10)
+
+
+### Bug Fixes
+
+* Bump mysql2, alasql, brace-expansion, domutils and markdown-it ([#46677](https://github.com/n8n-io/n8n/issues/46677)) ([c7a93c1](https://github.com/n8n-io/n8n/commit/c7a93c1813ec284123abccbe38f2282b3635a1a1))
+* **core:** Invalidate project-owner cache when global roles change ([#46933](https://github.com/n8n-io/n8n/issues/46933)) ([1b2d22a](https://github.com/n8n-io/n8n/commit/1b2d22af193a0a8f3968b8544ad8f21a10bc9326))
+* **core:** Release Postgres connection when session setup fails ([#46251](https://github.com/n8n-io/n8n/issues/46251)) ([7c2ea57](https://github.com/n8n-io/n8n/commit/7c2ea5779b10180dfde5a7e73b10f589c0542668))
+* **editor:** Collapse resolved rules in the migration report by default ([#46705](https://github.com/n8n-io/n8n/issues/46705)) ([8ebc0dc](https://github.com/n8n-io/n8n/commit/8ebc0dc87c92b1815bab8931c2e1db329394c997))
+* **editor:** Leave hidden archived workflows out of migration rule quick filter counts ([#46556](https://github.com/n8n-io/n8n/issues/46556)) ([48b256c](https://github.com/n8n-io/n8n/commit/48b256c8d205f5a7be7d6998b015f60cebe20802))
+* **editor:** Render shared and global credential indicators as badges ([#46848](https://github.com/n8n-io/n8n/issues/46848)) ([6ca2534](https://github.com/n8n-io/n8n/commit/6ca2534a5728c7334344e166d2035c70064556cd))
+* **editor:** Show resolved rules in their own section of the migration report ([#46642](https://github.com/n8n-io/n8n/issues/46642)) ([3b78b18](https://github.com/n8n-io/n8n/commit/3b78b189933641355d8c0022754390f671b9e1e4))
+
+
+### Features
+
+* **core:** Support OTEL_TRACES_SAMPLER to choose the OpenTelemetry sampler ([#46605](https://github.com/n8n-io/n8n/issues/46605)) ([c507716](https://github.com/n8n-io/n8n/commit/c507716adf34b5062c6b29673a295f9ecdf58ef5))
+
+
+## [2.50.8](https://github.com/n8n-io/n8n/compare/n8n@2.50.7...n8n@2.50.8) (2026-12-07)
+
+
+### Bug Fixes
+
+* **core:** Check move permissions when a project is deleted with a transfer target ([#46364](https://github.com/n8n-io/n8n/issues/46364)) ([0f655e8](https://github.com/n8n-io/n8n/commit/0f655e88630cd28df2164256279350cb2cea4373))
+* **core:** Point the Docker deployment notices to the one-line Docker install ([#46476](https://github.com/n8n-io/n8n/issues/46476)) ([e406fd1](https://github.com/n8n-io/n8n/commit/e406fd1498e2c6e28c0622424152e91b0ddfa7a6))
+
+
+### Features
+
+* **core:** Export a migration rule's affected workflows and owners as CSV ([#46442](https://github.com/n8n-io/n8n/issues/46442)) ([80ec4a8](https://github.com/n8n-io/n8n/commit/80ec4a883126a27c9cf874cb788c2898364e21f7))
+* **core:** Turn on lazy isolate acquisition, native expression evaluation, and the compile cache by default ([#46485](https://github.com/n8n-io/n8n/issues/46485)) ([e614477](https://github.com/n8n-io/n8n/commit/e614477f796f8afbdc1d279eede554bdf11b474d))
+
+
 ## [2.50.7](https://github.com/n8n-io/n8n/compare/n8n@2.50.6...n8n@2.50.7) (2026-12-04)
 
 
