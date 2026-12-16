@@ -850,6 +850,9 @@ catalogs:
     unplugin-dts:
       specifier: ^1.1.0
       version: 1.1.0
+    uuid:
+      specifier: 11.1.1
+      version: 11.1.1
     vite:
       specifier: ^8.1.6
       version: 8.3.7
@@ -874,6 +877,9 @@ catalogs:
     xss:
       specifier: 1.0.15
       version: 1.0.15
+    yaml:
+      specifier: 2.8.3
+      version: 2.8.3
     zod-to-json-schema:
       specifier: 3.23.3
       version: 3.23.3
@@ -942,6 +948,9 @@ catalogs:
     element-plus:
       specifier: 2.4.3
       version: 2.4.3
+    highlight.js:
+      specifier: 11.12.0
+      version: 11.12.0
     pinia:
       specifier: ^2.2.4
       version: 2.2.4
@@ -1026,6 +1035,10 @@ catalogs:
     typescript:
       specifier: npm:@typescript/typescript6@6.0.2
       version: 6.0.2
+  undici-v7:
+    undici:
+      specifier: ^7.30.5
+      version: 7.30.5
 
 overrides:
   libphonenumber-js: npm:empty-npm-package@1.0.0
@@ -1268,7 +1281,7 @@ importers:
         specifier: 6.0.2
         version: 6.0.2
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
       zx:
         specifier: ^8.8.5
@@ -1379,10 +1392,10 @@ importers:
         specifier: 0.6.0
         version: 0.6.0(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.221.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.10.0(@opentelemetry/api@1.9.1))(openai@6.46.0(@aws-sdk/credential-provider-node@3.972.80)(@smithy/signature-v4@5.7.2)(ws@8.23.0(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@3.25.76))(ws@8.23.0(bufferutil@4.0.9)(utf-8-validate@5.0.10))
       undici:
-        specifier: ^7.30.5
+        specifier: catalog:undici-v7
         version: 7.30.5
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
       zod-to-json-schema:
         specifier: 'catalog:'
@@ -1540,7 +1553,7 @@ importers:
         specifier: 'catalog:'
         version: 3.0.3
       undici:
-        specifier: ^7.30.5
+        specifier: catalog:undici-v7
         version: 7.30.5
       zod:
         specifier: 3.25.76
@@ -1682,7 +1695,7 @@ importers:
         specifier: 'catalog:'
         version: 7.2.4
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       zod:
         specifier: 3.25.76
@@ -1970,7 +1983,7 @@ importers:
         specifier: 6.16.0
         version: 6.16.0
       undici:
-        specifier: ^7.30.5
+        specifier: catalog:undici-v7
         version: 7.30.5
       zod:
         specifier: 3.25.76
@@ -2170,7 +2183,7 @@ importers:
         specifier: workspace:*
         version: link:../../workflow
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       vitest:
         specifier: 'catalog:'
@@ -2783,7 +2796,7 @@ importers:
         specifier: 3.1.0
         version: 3.1.0
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       xss:
         specifier: 'catalog:'
@@ -2966,7 +2979,7 @@ importers:
         specifier: 'catalog:'
         version: 0.2.2
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       zod:
         specifier: 3.25.76
@@ -3590,7 +3603,7 @@ importers:
         specifier: catalog:typescript
         version: 7.0.2
       undici:
-        specifier: ^7.30.5
+        specifier: catalog:undici-v7
         version: 7.30.5
       vite:
         specifier: 'catalog:'
@@ -3904,7 +3917,7 @@ importers:
         specifier: 'catalog:'
         version: 3.0.3
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
     devDependencies:
       '@n8n/oxlint-config':
@@ -4056,7 +4069,7 @@ importers:
         specifier: workspace:*
         version: link:../../workflow
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
     devDependencies:
       '@n8n/eslint-config':
@@ -4333,7 +4346,7 @@ importers:
         specifier: 'catalog:'
         version: 2.18.0
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       weaviate-client:
         specifier: 3.9.0
@@ -5084,7 +5097,7 @@ importers:
         specifier: workspace:*
         version: link:../../workflow
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       zod:
         specifier: 3.25.76
@@ -5625,7 +5638,7 @@ importers:
         specifier: 'catalog:'
         version: 7.2.4
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       validator:
         specifier: 13.15.26
@@ -5640,7 +5653,7 @@ importers:
         specifier: 3.0.1
         version: 3.0.1
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
       yargs-parser:
         specifier: 21.1.1
@@ -5950,7 +5963,7 @@ importers:
         specifier: 'catalog:'
         version: 1.15.0
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
     devDependencies:
       '@n8n/eslint-config':
@@ -6044,7 +6057,7 @@ importers:
         specifier: catalog:frontend
         version: 14.3.0(vue@3.5.47(typescript@6.0.2))
       highlight.js:
-        specifier: 11.12.0
+        specifier: catalog:frontend
         version: 11.12.0
       markdown-it:
         specifier: 'catalog:'
@@ -6053,7 +6066,7 @@ importers:
         specifier: 'catalog:'
         version: 4.0.1
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       vue:
         specifier: catalog:frontend
@@ -6304,7 +6317,7 @@ importers:
         specifier: catalog:frontend
         version: 2.4.3(patch_hash=95b9793afc4529bc887bf7dac437131975e133feb7152dce68aa4b3c9b648aff)(vue@3.5.47(typescript@6.0.2))
       highlight.js:
-        specifier: 11.12.0
+        specifier: catalog:frontend
         version: 11.12.0
       is-emoji-supported:
         specifier: ^0.0.5
@@ -7430,7 +7443,7 @@ importers:
         specifier: 3.4.2
         version: 3.4.2
       highlight.js:
-        specifier: 11.12.0
+        specifier: catalog:frontend
         version: 11.12.0
       humanize-duration:
         specifier: ^3.27.2
@@ -7520,7 +7533,7 @@ importers:
         specifier: catalog:frontend
         version: 23.0.1(@vue/compiler-sfc@3.5.47)
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       v-code-diff:
         specifier: ^1.13.1
@@ -7589,7 +7602,7 @@ importers:
         specifier: 'catalog:'
         version: 1.0.15
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
       z-vue-scan:
         specifier: ^0.0.35
@@ -7803,7 +7816,7 @@ importers:
         specifier: 7.5.21
         version: 7.5.21
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
     devDependencies:
       '@n8n/oxlint-config':
@@ -7891,7 +7904,7 @@ importers:
         specifier: workspace:*
         version: link:../../../@n8n/telemetry
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       vue:
         specifier: catalog:frontend
@@ -8322,7 +8335,7 @@ importers:
         specifier: workspace:*
         version: link:../../../core
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
     devDependencies:
       '@n8n/backend-test-utils':
@@ -8404,7 +8417,7 @@ importers:
         specifier: workspace:*
         version: link:../../../core
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
     devDependencies:
       '@n8n/backend-test-utils':
@@ -8995,7 +9008,7 @@ importers:
         specifier: catalog:frontend
         version: 2.2.4(typescript@6.0.2)(vue@3.5.47(typescript@6.0.2))
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       vue:
         specifier: catalog:frontend
@@ -9125,7 +9138,7 @@ importers:
         specifier: workspace:*
         version: link:../../../@n8n/utils
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
     devDependencies:
       '@n8n/oxlint-config':
@@ -10398,7 +10411,7 @@ importers:
         specifier: 1.2.2
         version: 1.2.2(date-fns@2.30.0)(lodash@4.18.1(patch_hash=9e1cdb076bd5d06f48c8abf1284a679f0c58e5697cb0077b1e6f78de8ccaa981))(zod@3.25.76)
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       vm2:
         specifier: 'catalog:'
@@ -10681,7 +10694,7 @@ importers:
         specifier: 'catalog:'
         version: 11.13.0(supports-color@8.1.1)
       undici:
-        specifier: ^7.30.5
+        specifier: catalog:undici-v7
         version: 7.30.5
     devDependencies:
       '@n8n/eslint-config':
@@ -10733,7 +10746,7 @@ importers:
         specifier: catalog:typescript
         version: 7.0.2
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
     devDependencies:
       '@n8n/eslint-config':
@@ -10825,7 +10838,7 @@ importers:
         specifier: workspace:*
         version: link:../../../workflow
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
     devDependencies:
       '@n8n/oxlint-config':
@@ -10874,7 +10887,7 @@ importers:
         specifier: 'catalog:'
         version: 27.0.2
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
     devDependencies:
       '@n8n/eslint-config':
@@ -11152,7 +11165,7 @@ importers:
         specifier: 2.3.5
         version: 2.3.5
       uuid:
-        specifier: 13.0.1
+        specifier: 'catalog:'
         version: 13.0.1
       xml2js:
         specifier: 'catalog:'
@@ -11264,7 +11277,7 @@ importers:
         specifier: catalog:typescript-tooling
         version: '@typescript/typescript6@6.0.2'
       yaml:
-        specifier: 2.8.3
+        specifier: 'catalog:'
         version: 2.8.3
     devDependencies:
       '@n8n/oxlint-config':
