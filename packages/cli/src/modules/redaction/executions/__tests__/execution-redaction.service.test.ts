@@ -1483,7 +1483,9 @@ describe('ExecutionRedactionService', () => {
 
 				expect(
 					credentialsPermissionChecker.resolveInaccessibleCredentialIdsForUser,
-				).toHaveBeenCalledWith(mockUser, ['cred-1'], { ignoreGlobalUseScope: true });
+				).toHaveBeenCalledWith(mockUser, ['cred-1'], {
+					ignoreGlobalUseScope: true,
+				});
 				const [, context] = fullItemRedactionStrategy.apply.mock.calls[0];
 				expect(context.enforceCredentialUsabilityRedaction).toBe(true);
 				expect(context.userCanReveal).toBe(false);
@@ -1639,7 +1641,9 @@ describe('ExecutionRedactionService', () => {
 
 			expect(
 				credentialsPermissionChecker.resolveInaccessibleCredentialIdsForUser,
-			).toHaveBeenCalledWith(mockUser, ['cred-1'], { ignoreGlobalUseScope: true });
+			).toHaveBeenCalledWith(mockUser, ['cred-1'], {
+				ignoreGlobalUseScope: true,
+			});
 			expect(fullItemRedactionStrategy.apply).toHaveBeenCalledTimes(1);
 		});
 

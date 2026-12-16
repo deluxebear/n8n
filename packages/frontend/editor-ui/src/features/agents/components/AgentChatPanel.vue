@@ -11,6 +11,7 @@ import {
 	onBeforeUnmount,
 	useTemplateRef,
 	nextTick,
+	type ComponentPublicInstance,
 	type Ref,
 } from 'vue';
 import {
@@ -26,11 +27,14 @@ import {
 	N8nTooltip,
 	type IconName,
 	N8nChatScrollArea,
+	type ChatInputTokenQueryEnd,
 	type ChatScrollAreaExposed,
+	type N8nChatInputTokenOptions,
 } from '@n8n/design-system';
 import { createReusableTemplate, useDocumentVisibility, useIntervalFn } from '@vueuse/core';
 import { useI18n } from '@n8n/i18n';
 import {
+	type AgentChatMode,
 	type AgentChatQueueItem,
 	type AgentSessionFile,
 	type AgentBuilderOpenSuspension,
@@ -44,14 +48,12 @@ import {
 	getProviderAttachmentCapabilities,
 	acceptedMimeTypesFromCapabilities,
 	AGENT_CHAT_DATA_ATTACHMENT_ACCEPT,
-	AGENT_SAFE_TESTING_FLAG,
-	AGENT_SANDBOX_FILES_FLAG,
 } from '@n8n/api-types';
 import { useRootStore } from '@n8n/stores/useRootStore';
-import { usePostHog } from '@/app/stores/posthog.store';
 import { useToast } from '@n8n/composables/useToast';
 import { useDeviceSupport } from '@n8n/composables/useDeviceSupport';
 import ChatInputBase from '@/features/ai/shared/components/ChatInputBase.vue';
+import { useScrollButtonBesideHeader } from '@/features/ai/shared/composables/useScrollButtonBesideHeader';
 import ChatMessageQueue from '@/features/ai/shared/components/ChatMessageQueue.vue';
 import type {
 	ChatMessageQueueSteerAction,
@@ -72,7 +74,11 @@ import AgentChatEmptyState from './AgentChatEmptyState.vue';
 import AgentNewTestRunButton from './AgentNewTestRunButton.vue';
 import AgentTestRunChangesNote from './AgentTestRunChangesNote.vue';
 import AgentTestRunToolsNotice from './AgentTestRunToolsNotice.vue';
-import type { ChatMessage, ChatMessageAttachment } from '@/features/ai/shared/agentsChat/types';
+import type {
+	ChatMessage,
+	ChatMessageAttachment,
+	ToolCall,
+} from '@/features/ai/shared/agentsChat/types';
 import { resolveFileMimeType } from '@/app/utils/fileUtils';
 import { isFileAcceptedByAccept } from '@/features/ai/shared/utils/fileAccept';
 import AgentChatMessageList from './AgentChatMessageList.vue';
@@ -111,6 +117,7 @@ import {
 	type AgentChatChannel,
 } from '../composables/useAgentApi';
 import { useAgentTestRunTools } from '@/features/agents/composables/useAgentTestRunTools';
+import { useAgentSafeTestingFlag } from '@/features/agents/composables/useAgentSafeTestingFlag';
 import { AGENT_ATTACHMENT_URL_KEY } from './agentChatInjectionKeys';
 import ToolApprovalCard from '@/features/ai/shared/components/ToolApprovalCard.vue';
 
@@ -143,8 +150,15 @@ const props = withDefaults(
 		beforeSend?: (message: AgentChatSend) => Promise<void> | void;
 		inputDraft?: string;
 		backgroundJobsActive?: boolean;
+		/**
+		 * Shows the session files list. Set it when the backend gives this agent
+		 * sandbox files, so that the list can show the files the agent made.
+		 */
+		sessionFilesEnabled?: boolean;
 		/** `'chat'` (default) talks to the builder's draft/test chat; `'n8n-chat'` talks to the published n8n Chat channel; `'system'` talks to a system agent, such as the n8n Assistant. */
 		channel?: AgentChatChannel;
+		/** Safe-testing execution mode for preview chats (`'test'` or `'live'`). Omitted when the flag is off. */
+		chatMode?: AgentChatMode;
 		/**
 		 * The n8n Chat entry page: centers the empty state and the composer together until a
 		 * new chat gets its first message, and shows that message right away when sent.
@@ -159,9 +173,16 @@ const props = withDefaults(
 		increaseBudget?: (payload: { field: BudgetAmountField; amount: number }) => Promise<boolean>;
 		/**
 		 * Builds the client context that is sent with each new message (for
-		 * example the user's time zone). Project agents ignore it.
+		 * example the user's time zone), from the text of that message. Project
+		 * agents ignore it.
 		 */
-		clientContext?: () => Record<string, unknown> | undefined;
+		clientContext?: (message: { text: string }) => Record<string, unknown> | undefined;
+		/**
+		 * Turns on inline tokens in the composer, such as @-mentions. A token stays
+		 * in the message text as `[@label](n8n-resource://…)`, and the sent message
+		 * shows it in place.
+		 */
+		inlineTokens?: N8nChatInputTokenOptions;
 		/**
 		 * The resources that a sent message shows, from the client context it
 		 * sends. The `user-message-references` slot renders them.
@@ -183,6 +204,12 @@ const props = withDefaults(
 		 */
 		showAttachButton?: boolean;
 		attachButtonIcon?: 'paperclip' | 'plus';
+		/**
+		 * When true, a host send made while a card waits for an answer cancels the
+		 * card and steers the run with the message. When false, the send is blocked
+		 * and its text stays as the user's draft, so the card must be answered first.
+		 */
+		steerOpenCards?: boolean;
 		/**
 		 * Card types of the host agent. Only this chat maps and renders them. The
 		 * list is read once, when the panel is set up.
@@ -210,15 +237,18 @@ const props = withDefaults(
 		inputDraft: undefined,
 		backgroundJobsActive: false,
 		channel: 'chat',
+		chatMode: undefined,
 		centerEmptyState: false,
 		budgetCards: false,
 		increaseBudget: undefined,
 		clientContext: undefined,
+		inlineTokens: undefined,
 		messageReferences: undefined,
 		placeholder: undefined,
 		showAttachButton: true,
 		acceptedMimeTypes: undefined,
 		attachButtonIcon: 'paperclip',
+		steerOpenCards: true,
 		interactionExtensions: () => [],
 		disabled: false,
 	},
@@ -253,6 +283,8 @@ const emit = defineEmits<{
 	'stream-event': [event: AgentSseEvent];
 	/** The user removed the card of a staged chip. The panel already dropped the chip. */
 	'composer-attachment-removed': [id: string];
+	/** With `inlineTokens`: the query after `@`, or `undefined` with the reason when it ends without a pick. */
+	'token-query': [query: string | undefined, end?: ChatInputTokenQueryEnd];
 	/**
 	 * The chat posts a new message now, before the server answers, so a refused
 	 * send emits this too. Typed text that cancels an open card emits this, but
@@ -287,7 +319,11 @@ defineSlots<{
 	 * composer does not take input, as for the built-in attach button.
 	 */
 	'footer-start'?: (props: { disabled: boolean }) => unknown;
-	'composer-start'?: () => unknown;
+	/**
+	 * Content directly above the composer, or above a card that replaces it.
+	 * The scroll-to-bottom button shares its line.
+	 */
+	'composer-header'?: () => unknown;
 	/** Controls at the end of the composer footer, next to the send button. */
 	'composer-actions'?: () => unknown;
 	/**
@@ -295,6 +331,8 @@ defineSlots<{
 	 * `executionId` is the agent execution of the turn, when it is known.
 	 */
 	'message-actions'?: (props: { message: ChatMessage; executionId?: string }) => unknown;
+	/** Content rendered directly below an assistant reply that executed tool calls. */
+	'after-reply'?: (props: { groupId: string; toolCalls: ToolCall[]; complete: boolean }) => unknown;
 	/** Content below the composer. */
 	'input-footer'?: () => unknown;
 	/** The `references` of a user message, for example mentioned workflows. */
@@ -349,6 +387,7 @@ const {
 	continueSessionId: toRef(props, 'continueSessionId'),
 	newSession: toRef(props, 'newSession'),
 	channel: toRef(props, 'channel'),
+	chatMode: toRef(props, 'chatMode'),
 	onHistoryLoaded: (count) => {
 		if (props.continueSessionId) {
 			emit('continue-loaded', { sessionId: props.continueSessionId, count });
@@ -482,9 +521,9 @@ function onChatInputKeydown(event: KeyboardEvent) {
 	/** Keep text navigation, modified shortcuts, and composition unchanged. */
 	if (
 		event.key === 'ArrowUp' &&
-		event.target instanceof HTMLTextAreaElement &&
-		event.target === chatInput.value?.getInputElement() &&
-		!event.target.value &&
+		event.target instanceof HTMLElement &&
+		event.target === chatInput.value?.getEditorElement() &&
+		!inputText.value &&
 		!event.defaultPrevented &&
 		!event.altKey &&
 		!event.ctrlKey &&
@@ -503,7 +542,8 @@ function onChatInputKeydown(event: KeyboardEvent) {
 	}
 
 	if (
-		!(event.target instanceof HTMLTextAreaElement) ||
+		!(event.target instanceof HTMLElement) ||
+		event.target !== chatInput.value?.getEditorElement() ||
 		event.key !== 'ArrowUp' ||
 		!event.altKey ||
 		event.ctrlKey ||
@@ -516,7 +556,7 @@ function onChatInputKeydown(event: KeyboardEvent) {
 	) {
 		return;
 	}
-	const item = queuedMessages.value.at(-1);
+	const item = queueRows.value.at(-1);
 	if (!item || isQueueItemBusy(item)) return;
 	event.preventDefault();
 	event.stopPropagation();
@@ -946,8 +986,8 @@ watch(
 
 const attachmentCapabilities = computed(() => {
 	if (props.attachmentCapabilities) return props.attachmentCapabilities;
-	const provider = props.agentConfig?.model?.split('/')[0];
-	return provider ? getProviderAttachmentCapabilities(provider) : undefined;
+	const model = props.agentConfig?.model;
+	return model ? getProviderAttachmentCapabilities(model) : undefined;
 });
 // Data files work with every model, so the attach button shows unless the host turns uploads off.
 const showAttach = computed(() =>
@@ -1104,6 +1144,10 @@ const hasOpenApproval = computed(() => openInteractive.value?.toolName === APPRO
 const hasOpenWaitCard = computed(() => openInteractive.value?.toolName === WAIT_TOOL_NAME);
 const hasOpenInteractiveQuestion = computed(
 	() => hasOpenInteraction.value && !hasOpenApproval.value && !hasOpenWaitCard.value,
+);
+// The host does not let a send steer an open card, so the user must answer or skip it.
+const isWaitingOnOpenCard = computed(
+	() => !props.steerOpenCards && hasOpenInteractiveQuestion.value,
 );
 
 const hasOpenSuspension = computed(
@@ -1271,7 +1315,9 @@ const isCenteredEmpty = computed(
 /** The input renders under the centered empty state or in the scroll area overlay. Only one copy is mounted. */
 const [DefineInput, ReuseInput] = createReusableTemplate();
 
-const scrollArea = useTemplateRef<ChatScrollAreaExposed>('scrollArea');
+const scrollArea = useTemplateRef<ChatScrollAreaExposed & ComponentPublicInstance>('scrollArea');
+const composerHeader = useTemplateRef<HTMLElement>('composerHeader');
+const scrollAreaStyle = useScrollButtonBesideHeader(scrollArea, composerHeader);
 
 /** The user wants to see the reply to their own message, so follow it even after a scroll up. */
 watch(
@@ -1444,6 +1490,9 @@ async function submitDraft(
 ): Promise<SubmitResult> {
 	if (!text && files.length === 0) return 'rejected';
 	if (isSubmissionBlocked.value) return 'busy';
+	// The open card takes its answer on the card only. A host send, such as a
+	// suggestion, stays as the user's draft.
+	if (isWaitingOnOpenCard.value) return 'busy';
 	// Taken before any await, so a user send made while this hand-off runs cannot claim it.
 	const ownedHandoffPreview = options.fromQueuedMessage ? handoffPreview : undefined;
 	if (ownedHandoffPreview) handoffPreview = undefined;
@@ -1534,7 +1583,7 @@ async function sendRequest(request: SendRequest): Promise<SubmitResult> {
 		// Build the client context after `beforeSend`, so it reflects the host state at
 		// send time. The staged chip patches go on top of it.
 		const sentAttachments = fromComposer ? [...composerAttachments.value] : [];
-		const hostClientContext = props.clientContext?.();
+		const hostClientContext = props.clientContext?.({ text });
 		const clientContext = mergeClientContextPatches(
 			sentAttachments,
 			ownedClientContext ? { ...hostClientContext, ...ownedClientContext } : hostClientContext,
@@ -1735,9 +1784,17 @@ function openFilePicker() {
 	chatInput.value?.openFilePicker();
 }
 
-/** Returns the composer textarea while it is mounted, for example to anchor a picker. */
-function getInputElement(): HTMLTextAreaElement | undefined {
-	return chatInput.value?.getInputElement();
+/**
+ * Returns the element of the composer that takes the text while it is mounted:
+ * the textarea, or the rich editor with `inlineTokens`. For example to anchor a picker.
+ */
+function getInputElement(): HTMLElement | undefined {
+	return chatInput.value?.getEditorElement();
+}
+
+/** The token commands of the composer, while `inlineTokens` is set. */
+function getTokenEditor() {
+	return chatInput.value?.getTokenEditor();
 }
 
 /**
@@ -1745,14 +1802,19 @@ function getInputElement(): HTMLTextAreaElement | undefined {
  * mounted composer, appends the text to the draft.
  */
 async function insertText(text: string) {
+	const tokenEditor = getTokenEditor();
+	if (tokenEditor) {
+		tokenEditor.insertText(text);
+		return;
+	}
 	const current = inputText.value;
-	const element = getInputElement();
+	const element = chatInput.value?.getInputElement();
 	const start = element ? Math.min(element.selectionStart, current.length) : current.length;
 	const end = element ? Math.min(Math.max(element.selectionEnd, start), current.length) : start;
 	inputText.value = current.slice(0, start) + text + current.slice(end);
 	await nextTick();
 	const caret = start + text.length;
-	const updated = getInputElement();
+	const updated = chatInput.value?.getInputElement();
 	if (!updated) return;
 	updated.focus();
 	updated.setSelectionRange(caret, caret);
@@ -1788,16 +1850,13 @@ function handleChipRemove(id: string) {
 	emit('composer-attachment-removed', id);
 }
 
-// Session files: every channel has the list route.
-const posthog = usePostHog();
+// Session files: every channel has the list route. The host decides if the agent has them.
 const showSessionFilesToggle = computed(
-	() =>
-		posthog.isFeatureEnabled(AGENT_SANDBOX_FILES_FLAG) === true && Boolean(props.continueSessionId),
+	() => props.sessionFilesEnabled && Boolean(props.continueSessionId),
 );
 
-const isSafeTestingEnabled = computed(
-	() => props.channel === 'chat' && posthog.isFeatureEnabled(AGENT_SAFE_TESTING_FLAG) === true,
-);
+const safeTestingFlag = useAgentSafeTestingFlag();
+const isSafeTestingEnabled = computed(() => props.channel === 'chat' && safeTestingFlag.value);
 const testRunConfigKey = computed(() => {
 	if (!isSafeTestingEnabled.value || !props.agentConfig) return '';
 	return JSON.stringify({
@@ -1929,6 +1988,7 @@ defineExpose({
 	clearDraftIfMatches,
 	openFilePicker,
 	getInputElement,
+	getTokenEditor,
 	insertText,
 	addComposerAttachment,
 	removeComposerAttachment,
@@ -1946,6 +2006,8 @@ defineExpose({
 	isSubmitting: computed(() => isSubmitting.value),
 	/** The chat waits for the user to answer a card, such as an approval or a question. A waiting card does not count, because the workflow resumes the run. */
 	isAwaitingUserAnswer: computed(() => hasOpenInteraction.value && !hasOpenWaitCard.value),
+	/** The composer text answers an open question card. That answer goes without the client context. */
+	isAnsweringQuestion: computed(() => hasOpenInteractiveQuestion.value),
 	/** The card that the chat waits on is an approval. */
 	isAwaitingUserApproval: computed(() => hasOpenApproval.value),
 	focusOpenInteraction,
@@ -2080,6 +2142,9 @@ onBeforeUnmount(() => {
 						</div>
 					</N8nAiActivityStepGroup>
 				</div>
+				<div v-if="$slots['composer-header']" ref="composerHeader" :class="$style.composerHeader">
+					<slot name="composer-header" />
+				</div>
 				<div v-if="hasDockedCard">
 					<AgentChatPlan
 						v-if="currentPlan && showPlanCard && planStopActive"
@@ -2091,6 +2156,7 @@ onBeforeUnmount(() => {
 						v-bind="planCardProps"
 						@stop="stopTasks"
 					/>
+					<!-- Approvals in Test Run follow the same card flow: resume keeps the thread's SimulationSession so approved calls stay simulated. -->
 					<div ref="approvalCards" :class="$style.approvalCards" data-testid="agent-chat-approvals">
 						<ToolApprovalCard
 							v-if="pendingApproval"
@@ -2122,7 +2188,6 @@ onBeforeUnmount(() => {
 							:disabled="pendingBackgroundResponses.has(backgroundApproval.approval.toolCallId)"
 							@submit="respondToBackgroundApproval(backgroundApproval.approval, $event)"
 						/>
-						<slot name="composer-start" />
 					</div>
 				</div>
 				<div v-else :class="$style.composer">
@@ -2136,6 +2201,7 @@ onBeforeUnmount(() => {
 						"
 						:composer-height="composerHeight"
 						:max-length="maxLength"
+						:tokens="inlineTokens"
 						:is-streaming="false"
 						:show-stop-button="showStop"
 						show-voice
@@ -2149,6 +2215,7 @@ onBeforeUnmount(() => {
 						@stop="stopGenerating"
 						@files-selected="handleFilesSelected"
 						@files-rejected="handleFilesRejected"
+						@token-query="(query, end) => emit('token-query', query, end)"
 						@keydown="onChatInputKeydown"
 					>
 						<template #above>
@@ -2217,7 +2284,6 @@ onBeforeUnmount(() => {
 							</N8nAttachmentGroup>
 						</template>
 						<template #footer-start>
-							<slot name="composer-start" />
 							<N8nTooltip
 								v-if="showAttach && showAttachButton"
 								as-child
@@ -2334,7 +2400,7 @@ onBeforeUnmount(() => {
 			</slot>
 			<div v-if="isSafeTestingEnabled" :class="$style.testRunNotices">
 				<AgentTestRunToolsNotice v-if="testRunTools.length > 0" :tools="testRunTools" />
-				<AgentTestRunChangesNote />
+				<AgentTestRunChangesNote v-if="!$slots['empty-state']" />
 			</div>
 			<ReuseInput />
 		</template>
@@ -2342,6 +2408,7 @@ onBeforeUnmount(() => {
 			v-else
 			ref="scrollArea"
 			:class="$style.scrollArea"
+			:style="scrollAreaStyle"
 			:loading-older="isLoadingOlderMessages"
 			@load-older="onLoadOlderMessages"
 		>
@@ -2355,12 +2422,15 @@ onBeforeUnmount(() => {
 					!$slots['inline-offers']
 				"
 			>
-				<slot name="empty-state">
-					<AgentChatEmptyState :agent-config="agentConfig" :icon="emptyStateIcon" />
-				</slot>
-				<div v-if="isSafeTestingEnabled" :class="$style.testRunNotices">
-					<AgentTestRunToolsNotice v-if="testRunTools.length > 0" :tools="testRunTools" />
-					<AgentTestRunChangesNote />
+				<div :class="isSafeTestingEnabled ? $style.testRunEmpty : $style.emptyPassthrough">
+					<slot name="empty-state">
+						<AgentChatEmptyState :agent-config="agentConfig" :icon="emptyStateIcon" />
+					</slot>
+					<div v-if="isSafeTestingEnabled" :class="$style.testRunNotices">
+						<AgentTestRunToolsNotice v-if="testRunTools.length > 0" :tools="testRunTools" />
+						<!-- A custom empty state, such as the safe testing one, already explains held changes. -->
+						<AgentTestRunChangesNote v-if="!$slots['empty-state']" />
+					</div>
 				</div>
 			</template>
 			<AgentChatMessageList
@@ -2383,6 +2453,7 @@ onBeforeUnmount(() => {
 				:load-older-messages-failed="loadOlderMessagesFailed"
 				:thinking-label="props.thinkingLabel"
 				:stopped-label="props.stoppedLabel"
+				:test-run="props.chatMode === 'test'"
 				:docked-tool-call-id="composerCard?.toolCallId"
 				:task-trace-route="
 					continueSessionId && capabilities.traceLinks ? backgroundTraceRoute : undefined
@@ -2396,6 +2467,9 @@ onBeforeUnmount(() => {
 			>
 				<template v-if="$slots['message-actions']" #message-actions="actionProps">
 					<slot name="message-actions" v-bind="actionProps" />
+				</template>
+				<template v-if="$slots['after-reply']" #after-reply="replyProps">
+					<slot name="after-reply" v-bind="replyProps" />
 				</template>
 				<template
 					v-if="$slots['user-message-references']"
@@ -2452,6 +2526,27 @@ onBeforeUnmount(() => {
 	--n8n-chat-scroll-area--x-offset--end: var(--agent-chat-reserved-end, 0);
 }
 
+/* Without safe testing the wrapper adds no box, so the default empty state keeps its full height. */
+.emptyPassthrough {
+	display: contents;
+}
+
+/* Sizes the empty test run from the scroll area, so its starters sit by the composer. */
+.scrollArea:has(.testRunEmpty) {
+	container-type: size;
+}
+
+.testRunEmpty {
+	display: flex;
+	flex-direction: column;
+	/* The scroll area adds two 1px sentinels around the content; without them the viewport overflows. */
+	min-height: calc(100cqb - var(--chat--input--height, 0px) - 2px);
+
+	.testRunNotices {
+		margin-bottom: var(--spacing--xs);
+	}
+}
+
 .centeredEmpty {
 	justify-content: center;
 }
@@ -2459,6 +2554,12 @@ onBeforeUnmount(() => {
 .composer {
 	display: flex;
 	flex-direction: column;
+}
+
+/* As wide as its content, so the scroll-to-bottom button can share its line. */
+.composerHeader {
+	display: flex;
+	align-self: flex-start;
 }
 
 .inputArea {

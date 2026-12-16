@@ -21,7 +21,6 @@ import { useInstanceAiStore, type ThreadRuntime } from '../instanceAi.store';
 import { useAssistantCreditsStore } from '../assistantCredits.store';
 import { useSettingsStore } from '@n8n/stores/settings.store';
 import { usePostHog } from '@/app/stores/posthog.store';
-import { INSTANCE_AI_ASSISTANT_AGENT_EXPERIMENT } from '@/app/constants/experiments';
 import { INSTANCE_AI_THREAD_VIEW, INSTANCE_AI_VIEW } from '../constants';
 import { useProjectsStore } from '@/features/collaboration/projects/projects.store';
 import type { Project } from '@/features/collaboration/projects/projects.types';
@@ -292,10 +291,6 @@ vi.mock('@/features/agents/n8nChatPage/components/N8nChatAgentSection.vue', () =
 		template:
 			'<div data-test-id="n8n-chat-agent-section-stub"><button data-test-id="n8n-chat-agent-section-stub-empty" @click="$emit(\'empty\')" /></div>',
 	},
-}));
-
-vi.mock('@/features/ai/assistant-at-mentions/composables/useIsAssistantAtMentionsEnabled', () => ({
-	useIsAssistantAtMentionsEnabled: () => computed(() => true),
 }));
 
 vi.mock('uuid', async (importOriginal) => ({
@@ -580,9 +575,6 @@ function enableAssistantAgentThreads() {
 	useSettingsStore().moduleSettings = {
 		'instance-ai': { ...defaultModuleSettings, assistantAgentEnabled: true },
 	};
-	vi.mocked(usePostHog().isFeatureEnabled).mockImplementation(
-		(flag) => flag === INSTANCE_AI_ASSISTANT_AGENT_EXPERIMENT.name,
-	);
 }
 
 describe('InstanceAiEmptyView', () => {
@@ -1003,7 +995,9 @@ describe('InstanceAiEmptyView', () => {
 
 			async function sendEditedDraft() {
 				const view = renderDraft();
-				await fireEvent.update(await view.findByDisplayValue(prompt), edited);
+				const draft = await view.findByText(prompt);
+				draft.textContent = edited;
+				await fireEvent.input(draft);
 				await fireEvent.click(view.getByTestId('instance-ai-send-button'));
 				await flushPromises();
 				return view;
@@ -1011,6 +1005,8 @@ describe('InstanceAiEmptyView', () => {
 
 			beforeEach(async () => {
 				enableAssistantAgentThreads();
+				// The rich composer measures the caret when it restores focus.
+				vi.mocked(Range.prototype.getBoundingClientRect).mockReturnValue(new DOMRect());
 				router = createRouter({
 					history: createMemoryHistory(),
 					routes: [
@@ -1028,6 +1024,7 @@ describe('InstanceAiEmptyView', () => {
 			afterEach(() => {
 				pushMock.mockReset();
 				replaceMock.mockReset();
+				vi.mocked(Range.prototype.getBoundingClientRect).mockReset();
 			});
 
 			it('skips the sent draft when the owner goes back from the thread', async () => {
@@ -1040,22 +1037,27 @@ describe('InstanceAiEmptyView', () => {
 				expect(router.currentRoute.value.fullPath).toBe('/home/workflows');
 			});
 
-			it('recognizes a full paste in the composer before the thread accepts it', async () => {
-				const multilinePrompt = prompt + '\nUse the sales spreadsheet.';
+			it('recognizes a full paste in the rich composer before the thread accepts it', async () => {
 				vi.mocked(claimOnboardingBuild).mockResolvedValueOnce({
 					...draftClaim,
-					prompt: multilinePrompt,
+					prompt: prompt + '\nUse the sales spreadsheet.',
 				});
 				const view = renderDraft();
-				await flushPromises();
-				const input = view.getByRole('textbox') as HTMLTextAreaElement;
-				expect(input).toHaveValue(multilinePrompt);
-				input.select();
+				const paragraph = await view.findByText(prompt);
+				const editor = paragraph.closest<HTMLElement>('[contenteditable="true"]');
+				if (!editor) throw new Error('Missing rich composer');
+				editor.focus();
+				const selection = document.getSelection();
+				const range = document.createRange();
+				range.selectNodeContents(editor);
+				selection?.removeAllRanges();
+				selection?.addRange(range);
+				await fireEvent(document, new Event('selectionchange'));
 				const replacement = 'Send a weekly summary to Slack.';
-				await fireEvent.paste(input, {
+				await fireEvent.paste(editor, {
 					clipboardData: { files: [], items: [], getData: () => replacement },
 				});
-				await fireEvent.update(input, replacement);
+				expect(editor).toHaveTextContent(replacement);
 				await fireEvent.click(view.getByTestId('instance-ai-send-button'));
 				await flushPromises();
 				const pending = consumePendingAssistantAgentMessage('thread-placeholder');
@@ -1099,8 +1101,13 @@ describe('InstanceAiEmptyView', () => {
 				const view = renderDraft();
 				await flushPromises();
 
+				const paragraph = view
+					.getByTestId('chat-input-composer')
+					.querySelector('[contenteditable="true"] p');
+				if (!paragraph) throw new Error('Missing Assistant composer');
 				const manual = 'Summarize my task list';
-				await fireEvent.update(view.getByRole('textbox'), manual);
+				paragraph.textContent = manual;
+				await fireEvent.input(paragraph);
 				await fireEvent.click(view.getByTestId('instance-ai-send-button'));
 				await flushPromises();
 				expect(pushMock).toHaveBeenCalledOnce();
@@ -1134,12 +1141,12 @@ describe('InstanceAiEmptyView', () => {
 				router.beforeEach((to) => to.name !== INSTANCE_AI_THREAD_VIEW);
 				const view = await sendEditedDraft();
 				expect(consumePendingAssistantAgentMessage('thread-placeholder')).toBeUndefined();
-				expect(await view.findByDisplayValue(edited)).toBeVisible();
+				expect(await view.findByText(edited)).toBeVisible();
 				expect(router.currentRoute.value.fullPath).toBe(`/assistant#onboardingBuild=${id}`);
 
 				view.unmount();
 				const reopened = renderDraft();
-				expect(await reopened.findByDisplayValue(prompt)).toBeVisible();
+				expect(await reopened.findByText(prompt)).toBeVisible();
 			});
 		});
 
@@ -1331,9 +1338,6 @@ describe('InstanceAiEmptyView', () => {
 		routeQuery.pendingAppId = appId;
 		routeQuery.projectId = 'project-1';
 		routeQuery.source = 'app_builder_page';
-		useSettingsStore().moduleSettings = {
-			'instance-ai': { ...defaultModuleSettings, assistantAgentEnabled: true },
-		};
 		store.syncThread.mockResolvedValue(undefined);
 		store.updateThreadMetadata.mockResolvedValue(undefined);
 
@@ -1459,7 +1463,7 @@ describe('InstanceAiEmptyView', () => {
 		expect(getByTestId('instance-ai-input-suggestions-component')).toHaveTextContent('unset');
 	});
 
-	it('swaps the n8n Chat variant A agent picker for the default suggestions when it has no agents or fails to load', async () => {
+	it('swaps the n8n Chat variant A agent picker for the normal suggestions when it has no agents or fails to load', async () => {
 		agentsN8nChatVariant.value = 'variant-a';
 
 		const { getByTestId, queryByTestId } = renderView();
@@ -2048,8 +2052,8 @@ describe('InstanceAiEmptyView', () => {
 	describe('Assistant agent threads', () => {
 		beforeEach(enableAssistantAgentThreads);
 
-		it('starts a current Assistant thread for a user outside the rollout', async () => {
-			vi.mocked(usePostHog().isFeatureEnabled).mockReturnValue(false);
+		it('starts a legacy thread when the Assistant agent is disabled', async () => {
+			useSettingsStore().moduleSettings = { 'instance-ai': { ...defaultModuleSettings } };
 			const { getByTestId } = renderView();
 
 			expect(getByTestId('instance-ai-input-accepted-mime-types')).toHaveTextContent('unset');
@@ -2525,7 +2529,7 @@ describe('InstanceAiEmptyView', () => {
 			);
 		});
 
-		it('forces the default layout, even with the proactive starter experiment on', () => {
+		it('forces the default layout, even with the proactive starter experiment on', async () => {
 			agentsN8nChatVariant.value = 'variant-a';
 			proactiveAgentEnabled.value = true;
 
@@ -2534,6 +2538,125 @@ describe('InstanceAiEmptyView', () => {
 			expect(queryByTestId('instance-ai-proactive-starter')).not.toBeInTheDocument();
 			expect(getByTestId('n8n-chat-agent-section-stub')).toBeInTheDocument();
 			expect(getByTestId('instance-ai-empty-state')).toBeInTheDocument();
+
+			await fireEvent.click(getByTestId('n8n-chat-agent-section-stub-empty'));
+
+			expect(queryByTestId('instance-ai-proactive-starter')).not.toBeInTheDocument();
+			expect(getByTestId('instance-ai-empty-state')).toBeInTheDocument();
+		});
+
+		// Experiment cleanup (142_aia_inspiration_from_taxonomy_v3)
+		it('gives the slot to the taxonomy rows once the agent picker has no agents', async () => {
+			agentsN8nChatVariant.value = 'variant-a';
+			experimentMocks.inspirationFromTaxonomyVariant.value = 'variant';
+			experimentMocks.inspirationFromTaxonomyTreatmentEnabled.value = true;
+			appSettingsStoreMock.isCloudDeployment = true;
+			cloudPlanStoreMock.state.initialized = true;
+			cloudPlanStoreMock.currentUserCloudInfo = {
+				information: { what_team_are_you_on: 'Sales' },
+			};
+
+			const { getByTestId, queryByTestId } = renderView();
+
+			expect(getByTestId('n8n-chat-agent-section-stub')).toBeInTheDocument();
+			expect(getByTestId('instance-ai-input-suggestions')).toHaveTextContent('unset');
+			expect(telemetryTrack).not.toHaveBeenCalledWith(
+				TELEMETRY_EVENT.INSTANCE_AI.INSPIRATION_FROM_TAXONOMY_EXPOSED,
+				expect.anything(),
+			);
+			// The experiment exposure must wait too: the user has not seen the suggestions yet.
+			expect(usePostHog().setTaxonomyInspirationEligible).not.toHaveBeenCalled();
+
+			await fireEvent.click(getByTestId('n8n-chat-agent-section-stub-empty'));
+
+			expect(usePostHog().setTaxonomyInspirationEligible).toHaveBeenCalledExactlyOnceWith(true);
+			expect(queryByTestId('n8n-chat-agent-section-stub')).not.toBeInTheDocument();
+			expect(getByTestId('instance-ai-input-suggestions')).toHaveTextContent('6');
+			expect(getByTestId('instance-ai-input-suggestion-catalog-version')).toHaveTextContent(
+				'v7-taxonomy',
+			);
+			expect(getByTestId('instance-ai-input-suggestions-component-name')).toHaveTextContent(
+				'TaxonomyPromptSuggestions',
+			);
+			expect(getByTestId('instance-ai-input-placeholder-key')).toHaveTextContent(
+				'experiments.instanceAiPersonalizedPromptSuggestions.input.placeholder',
+			);
+			const exposureCalls = telemetryTrack.mock.calls.filter(
+				([event]) => event === TELEMETRY_EVENT.INSTANCE_AI.INSPIRATION_FROM_TAXONOMY_EXPOSED,
+			);
+			expect(exposureCalls).toEqual([
+				[
+					TELEMETRY_EVENT.INSTANCE_AI.INSPIRATION_FROM_TAXONOMY_EXPOSED,
+					{ variant: 'variant', '$feature/142_aia_inspiration_from_taxonomy_v3': 'variant' },
+				],
+			]);
+		});
+
+		it('records taxonomy control exposure once the agent picker has no agents', async () => {
+			agentsN8nChatVariant.value = 'variant-a';
+			experimentMocks.inspirationFromTaxonomyVariant.value = 'control';
+			appSettingsStoreMock.isCloudDeployment = true;
+			cloudPlanStoreMock.state.initialized = true;
+			cloudPlanStoreMock.currentUserCloudInfo = {
+				information: { what_team_are_you_on: 'Sales' },
+			};
+
+			const { getByTestId } = renderView();
+
+			expect(telemetryTrack).not.toHaveBeenCalledWith(
+				TELEMETRY_EVENT.INSTANCE_AI.INSPIRATION_FROM_TAXONOMY_EXPOSED,
+				expect.anything(),
+			);
+			expect(usePostHog().setTaxonomyInspirationEligible).not.toHaveBeenCalled();
+
+			await fireEvent.click(getByTestId('n8n-chat-agent-section-stub-empty'));
+
+			expect(usePostHog().setTaxonomyInspirationEligible).toHaveBeenCalledExactlyOnceWith(true);
+			expect(getByTestId('instance-ai-input-suggestion-catalog-version')).toHaveTextContent(
+				'v3-workflow-preview',
+			);
+			expect(telemetryTrack).toHaveBeenCalledWith(
+				TELEMETRY_EVENT.INSTANCE_AI.INSPIRATION_FROM_TAXONOMY_EXPOSED,
+				{ variant: 'control', '$feature/142_aia_inspiration_from_taxonomy_v3': 'control' },
+			);
+		});
+		// EOF Experiment cleanup
+
+		it('gives the slot to the personalized suggestions once the agent picker has no agents', async () => {
+			agentsN8nChatVariant.value = 'variant-a';
+			experimentMocks.personalizedPromptVariant.value = 'variant-cards';
+			experimentMocks.personalizedPromptFormat.value = 'cards';
+			experimentMocks.personalizedPromptTreatmentEnabled.value = true;
+			appSettingsStoreMock.isCloudDeployment = true;
+			cloudPlanStoreMock.state.initialized = true;
+			cloudPlanStoreMock.currentUserCloudInfo = {
+				information: {
+					what_team_are_you_on: 'Sales',
+					what_do_you_automate_sales: 'Lead nurturing',
+				},
+			};
+
+			const { getByTestId } = renderView();
+
+			expect(getByTestId('instance-ai-input-suggestions')).toHaveTextContent('unset');
+			expect(telemetryTrack).not.toHaveBeenCalledWith(
+				'Instance AI personalized prompt suggestions exposed',
+				expect.anything(),
+			);
+
+			await fireEvent.click(getByTestId('n8n-chat-agent-section-stub-empty'));
+
+			expect(getByTestId('instance-ai-input-suggestions')).toHaveTextContent('4');
+			expect(getByTestId('instance-ai-input-suggestion-catalog-version')).toHaveTextContent(
+				'v4-personalized',
+			);
+			expect(telemetryTrack).toHaveBeenCalledWith(
+				'Instance AI personalized prompt suggestions exposed',
+				{
+					variant: 'variant-cards',
+					'$feature/093_instance_ai_personalized_prompt_suggestions': 'variant-cards',
+				},
+			);
 		});
 
 		it('does not render the agent section without a variant, leaving the default suggestions in place', () => {

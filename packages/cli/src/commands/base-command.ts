@@ -621,6 +621,10 @@ export abstract class BaseCommand<F = never> {
 		await this.moduleRegistry.initModules(this.instanceSettings.instanceType, ['execution-ledger']);
 	}
 
+	async initExecutionLimits() {
+		await this.moduleRegistry.initModules(this.instanceSettings.instanceType, ['execution-limits']);
+	}
+
 	/** Starts one code execution backend. An instance never loads both. */
 	private async initCodeExecution() {
 		const { backend } = this.globalConfig.codeExecution;

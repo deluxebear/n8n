@@ -707,6 +707,7 @@ describe('createBuildWorkflowTool', () => {
 				type: 'workflow',
 				id: 'wf-1',
 				name: 'Reported workflow',
+				change: 'created',
 			});
 		});
 
@@ -3421,6 +3422,95 @@ describe('createBuildWorkflowTool', () => {
 		expect(result.warnings?.join('\n')).toContain('node_ids_not_preserved');
 	});
 
+	/** A build that drops a node setting changes how the node runs, so the agent must see it. */
+	it('warns without blocking when a rebuild drops a setting of a saved node', async () => {
+		const savedNode = {
+			id: 'saved-fetch',
+			name: 'Fetch Orders',
+			type: 'n8n-nodes-base.httpRequest',
+			typeVersion: 4.2,
+			position: [220, 0] as [number, number],
+			parameters: { url: 'https://example.com/orders' },
+		};
+		const rebuilt = {
+			id: 'wf-existing',
+			name: 'Orders',
+			nodes: [savedNode],
+			connections: {},
+			settings: { executionOrder: 'v1' as const },
+		};
+		const { context, filePath } = makeContext({
+			source: JSON.stringify(rebuilt, null, 2),
+			filePath: 'src/workflows/orders.workflow.json',
+		});
+		vi.mocked(context.workflowService.getAsWorkflowJSON).mockResolvedValue({
+			name: 'Orders',
+			nodes: [{ ...savedNode, onError: 'continueRegularOutput', executeOnce: true }],
+			connections: {},
+		});
+		vi.mocked(compileWorkflowSource).mockResolvedValueOnce({
+			success: true,
+			workflow: rebuilt,
+			warnings: [],
+			compiler: 'workflow-json',
+		});
+
+		const result = await executeTool<BuildToolOutput>(createBuildWorkflowTool(context), {
+			filePath,
+			workflowId: 'wf-existing',
+		});
+
+		expect(result.success).toBe(true);
+		expect(context.workflowService.updateFromWorkflowJSON).toHaveBeenCalled();
+		const warnings = result.warnings?.join('\n') ?? '';
+		expect(warnings).toContain('node_settings_changed');
+		expect(warnings).toContain('Fetch Orders');
+		expect(warnings).toContain('onError');
+		expect(warnings).toContain('executeOnce');
+	});
+
+	it('does not warn about settings when a rebuild keeps them', async () => {
+		const savedNode = {
+			id: 'saved-fetch',
+			name: 'Fetch Orders',
+			type: 'n8n-nodes-base.httpRequest',
+			typeVersion: 4.2,
+			position: [220, 0] as [number, number],
+			parameters: { url: 'https://example.com/orders' },
+			onError: 'continueRegularOutput' as const,
+		};
+		const rebuilt = {
+			id: 'wf-existing',
+			name: 'Orders',
+			nodes: [savedNode],
+			connections: {},
+			settings: { executionOrder: 'v1' as const },
+		};
+		const { context, filePath } = makeContext({
+			source: JSON.stringify(rebuilt, null, 2),
+			filePath: 'src/workflows/orders.workflow.json',
+		});
+		vi.mocked(context.workflowService.getAsWorkflowJSON).mockResolvedValue({
+			name: 'Orders',
+			nodes: [savedNode],
+			connections: {},
+		});
+		vi.mocked(compileWorkflowSource).mockResolvedValueOnce({
+			success: true,
+			workflow: rebuilt,
+			warnings: [],
+			compiler: 'workflow-json',
+		});
+
+		const result = await executeTool<BuildToolOutput>(createBuildWorkflowTool(context), {
+			filePath,
+			workflowId: 'wf-existing',
+		});
+
+		expect(result.success).toBe(true);
+		expect(result.warnings?.join('\n') ?? '').not.toContain('node_settings_changed');
+	});
+
 	/**
 	 * A node added in an earlier build has no `id` in the source file — nothing writes the
 	 * assigned one back — so a rebuild from that file arrives with a fresh UUID. The save must
@@ -4186,6 +4276,28 @@ describe('createBuildWorkflowTool', () => {
 			expect.anything(),
 			expect.objectContaining({ gatewayRejectionsByNode }),
 		);
+	});
+
+	it('passes the managed-OAuth auth switches of the last build to the next build', async () => {
+		const { context, filePath } = makeContext({ source: 'workflow source' });
+		const priorSwitches = { Notion: {} };
+		await saveWorkflowSourceFileBinding(context, { filePath, managedAuthSwitches: priorSwitches });
+		const managedAuthSwitches = { Notion: { authentication: 'apiKey' } };
+		vi.mocked(resolveCredentials).mockResolvedValueOnce({
+			mockedNodeNames: [],
+			mockedCredentialTypes: [],
+			mockedCredentialsByNode: {},
+			heldForNewCredentialTypes: [],
+			resolvedCredentialsByNode: {},
+			managedAuthSwitches,
+		});
+
+		await executeTool<BuildToolOutput>(createBuildWorkflowTool(context), { filePath });
+
+		expect(vi.mocked(resolveCredentials).mock.lastCall?.[7]).toEqual(priorSwitches);
+		await expect(getWorkflowSourceFileBinding(context, filePath)).resolves.toMatchObject({
+			managedAuthSwitches,
+		});
 	});
 
 	it('skips supplemental diagnostics on a sandbox failure', async () => {

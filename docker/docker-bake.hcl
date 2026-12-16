@@ -34,13 +34,16 @@ variable "RUNTIME_IMAGE" {
   default = "n8nio/base:26.14.0-b520711e7c14b300ec7c612b0857387da7b039fe@sha256:b5b43379e9fbacfa20e3d79a6702b620ff8b913cb2bf9c30249cbb20aacc24d0"
 }
 variable "DEBIAN_RUNTIME_IMAGE" {
-  default = "n8nio/base:26.14.0-debian-39021c494b14281895c11db4c7b3e2ecae3ce0d3@sha256:b3e8ed277cf8681711573b769db506adcdbcefc5934e1c2e9d4c2c1f584b237b"
+  default = "n8nio/base:26.14.0-debian-b520711e7c14b300ec7c612b0857387da7b039fe@sha256:6a37eaeecc4c355125d64119afd0d1bfb42f4a5fe6494a468cb2db9894faf3ca"
 }
 
 # Published by build-node-pc-image.yml on master. The n8n image compiles native
 # addons in these images and copies their compiled Node onto RUNTIME_IMAGE.
 variable "N8N_BUILDER_IMAGE" {
   default = "n8nio/node-patched:26.14.0-b520711e7c14b300ec7c612b0857387da7b039fe-dev@sha256:6ac32112298ef7051fac14e50e2e2691a9581a44fdc9b1685864955e66232c9a"
+}
+variable "N8N_DEBIAN_BUILDER_IMAGE" {
+  default = "n8nio/node-patched:26.14.0-debian-b520711e7c14b300ec7c612b0857387da7b039fe-dev@sha256:df654be691722be9e23694f49f17c67a378a84615a581ab4149738cd48f4f733"
 }
 variable "PC_BUILDER_IMAGE" {
   default = "n8nio/node-pc:26.14.0-b520711e7c14b300ec7c612b0857387da7b039fe-dev@sha256:c6340af770dcf449abb171195714c5adbe0b6ba48eb00a792ec0c244780884c8"
@@ -53,6 +56,9 @@ variable "NODE_24_VERSION" { default = "24.22.3" }
 # Other base images. The runners take their Python version from the image tag.
 variable "ALPINE_IMAGE" {
   default = "alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a"
+}
+variable "DEBIAN_IMAGE" {
+  default = "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 }
 variable "PYTHON_IMAGE" {
   default = "python:3.13.18-alpine3.24@sha256:7984cf56ceaddebe4fefeb75d64000b9f45d8b77b11a09b24524da6cdc3af0c8"
@@ -143,7 +149,7 @@ target "n8n-debian" {
   dockerfile = "docker/images/n8n/Dockerfile.debian"
   tags       = tags(N8N_DEBIAN_TAGS, "${IMAGE_BASE_NAME}:${IMAGE_TAG}-debian")
   args = {
-    BUILDER_IMAGE = DEBIAN_BUILDER_IMAGE
+    BUILDER_IMAGE = N8N_DEBIAN_BUILDER_IMAGE
     RUNTIME_IMAGE = DEBIAN_RUNTIME_IMAGE
   }
 }
@@ -225,7 +231,7 @@ target "node-pc" {
   target     = "dev"
   args = {
     NODE_VERSION               = NODE_VERSION
-    ALPINE_IMAGE               = ALPINE_IMAGE
+    BASE_IMAGE                 = ALPINE_IMAGE
     ENABLE_POINTER_COMPRESSION = "true"
   }
   tags = ["n8nio/node-pc:${NODE_VERSION}-dev"]
@@ -248,6 +254,15 @@ target "node-patched-26" {
     ENABLE_POINTER_COMPRESSION = "false"
   }
   tags = ["n8nio/node-patched:${NODE_VERSION}-dev"]
+}
+
+target "node-patched-26-debian" {
+  inherits = ["node-patched-26"]
+  args = {
+    BASE_IMAGE = DEBIAN_IMAGE
+    BUILD_OS   = "debian"
+  }
+  tags = ["n8nio/node-patched:${NODE_VERSION}-debian-dev"]
 }
 
 group "default" { targets = ["n8n", "runners"] }

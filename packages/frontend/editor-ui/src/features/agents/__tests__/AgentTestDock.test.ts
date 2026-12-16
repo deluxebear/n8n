@@ -16,6 +16,10 @@ vi.mock('@n8n/composables/useTelemetry', () => ({
 vi.mock('@n8n/stores/useRootStore', () => ({
 	useRootStore: () => ({ pushRef: 'session-xyz' }),
 }));
+const enabledFlags = vi.hoisted(() => new Set<string>());
+vi.mock('@/app/stores/posthog.store', () => ({
+	usePostHog: () => ({ isFeatureEnabled: (flag: string) => enabledFlags.has(flag) }),
+}));
 
 vi.mock('../composables/useAgentSessionLangSmithExport', () => ({
 	useAgentSessionLangSmithExport: () => ({
@@ -150,9 +154,11 @@ function mountDock(
 		}>;
 	}> = {},
 	attachTo?: HTMLElement,
+	slots?: Record<string, string>,
 ) {
 	return mount(AgentTestDock, {
 		...(attachTo ? { attachTo } : {}),
+		...(slots ? { slots } : {}),
 		props: {
 			isOpen: true,
 			sessionTitle: 'Order help',
@@ -195,6 +201,15 @@ describe('AgentTestDock', () => {
 		expect(localStorage.getItem('N8N_AGENT_PREVIEW_LAYOUT')).toBe('fullpage');
 		await wrapper.get('[data-testid="agent-preview-close-btn"]').trigger('click');
 		expect(wrapper.emitted('close')).toEqual([[]]);
+	});
+
+	it('renders the sub-header between the header and the chat', () => {
+		const wrapper = mountDock({}, undefined, {
+			'sub-header': '<div data-testid="dock-sub-header">Test chat</div>',
+		});
+		const html = wrapper.html();
+		expect(wrapper.get('[data-testid="dock-sub-header"]').text()).toBe('Test chat');
+		expect(html.indexOf('agent-preview-dock-header')).toBeLessThan(html.indexOf('dock-sub-header'));
 	});
 
 	it('keeps inline test chat in the shared column regardless of the saved dock layout', () => {
@@ -675,6 +690,18 @@ describe('AgentTestChatPage', () => {
 		const wrapper = mountChatPage(beforeSend);
 
 		expect(wrapper.findComponent({ name: 'AgentChatPanel' }).props('beforeSend')).toBe(beforeSend);
+	});
+
+	it('shows session files only when the sandbox files flag of project agents is on', () => {
+		const sessionFiles = () =>
+			mountChatPage().getComponent({ name: 'AgentChatPanel' }).props('sessionFilesEnabled');
+		enabledFlags.clear();
+		enabledFlags.add('170_assistant_sandbox_files');
+		expect(sessionFiles()).toBe(false);
+
+		enabledFlags.add('137_agent_sandbox_files');
+		expect(sessionFiles()).toBe(true);
+		enabledFlags.clear();
 	});
 
 	it('forwards the budget increase handler to the chat panel', () => {

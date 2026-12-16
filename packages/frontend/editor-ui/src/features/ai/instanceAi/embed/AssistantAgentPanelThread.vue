@@ -72,6 +72,7 @@ import {
 	formatAgentPreviewContextLabel,
 } from '../instanceAi.handoffContext';
 import { useInstanceAiSettingsStore } from '../instanceAiSettings.store';
+import { useAssistantSandboxFilesFlag } from '../composables/useAssistantSandboxFilesFlag';
 import { resolveAuthorship } from '../prefills';
 import { useBuiltWorkflowViewedTelemetry } from '@/features/ai/instanceAi/useBuiltWorkflowViewedTelemetry';
 
@@ -100,7 +101,7 @@ const emit = defineEmits<{
 
 const slots = defineSlots<{
 	empty?: () => unknown;
-	'composer-start'?: () => unknown;
+	'composer-header'?: () => unknown;
 	'composer-footer'?: () => unknown;
 }>();
 
@@ -108,6 +109,7 @@ provide(ASSISTANT_AGENT_THREAD_ID, props.threadId);
 provide(ASSISTANT_AGENT_PROJECT_ID, props.subject.projectId);
 
 const i18n = useI18n();
+const sessionFilesEnabled = useAssistantSandboxFilesFlag();
 const rootStore = useRootStore();
 const settingsStore = useInstanceAiSettingsStore();
 const threadsStore = useAssistantAgentThreadsStore();
@@ -322,8 +324,10 @@ defineExpose({
 		agent-status="production"
 		:connected-triggers="[]"
 		channel="system"
+		:session-files-enabled="sessionFilesEnabled"
 		:client-context="clientContext"
 		:interaction-extensions="interactionExtensions"
+		:steer-open-cards="false"
 		:before-send="props.beforeSend"
 		:placeholder="props.placeholder"
 		:placeholder-preview="props.placeholderPreview"
@@ -363,8 +367,8 @@ defineExpose({
 				@remove="dismissHandoff"
 			/>
 		</template>
-		<template v-if="slots['composer-start']" #composer-start>
-			<slot name="composer-start" />
+		<template v-if="slots['composer-header']" #composer-header>
+			<slot name="composer-header" />
 		</template>
 		<template #footer-start>
 			<ApprovalModeSelector :thread-id="props.threadId" />

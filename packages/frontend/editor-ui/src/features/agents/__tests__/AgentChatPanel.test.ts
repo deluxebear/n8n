@@ -8,7 +8,6 @@ import { AGENT_SESSION_DETAIL_VIEW } from '../constants';
 import { AGENT_SUMMARY_WAIT_TIMEOUT } from '@/app/constants/durations';
 import {
 	AGENT_CHAT_DATA_ATTACHMENT_ACCEPT,
-	AGENT_SANDBOX_FILES_FLAG,
 	APPROVAL_TOOL_NAME,
 	N8N_CHAT_ACTION_TOOL_NAME,
 	WAIT_TOOL_NAME,
@@ -45,12 +44,8 @@ enableAutoUnmount(afterEach);
 type PanelVm = { sendMessageFromOutside: (message: string, files?: File[]) => void };
 type FocusVm = { focusOpenInteraction: () => void; isAwaitingUserApproval: boolean };
 const isMacOsMock = ref(false);
-const sessionFilesFlag = vi.hoisted(() => ({ value: true }));
 vi.mock('@/app/stores/posthog.store', () => ({
-	usePostHog: () => ({
-		isFeatureEnabled: (flag?: string) =>
-			flag === AGENT_SANDBOX_FILES_FLAG ? sessionFilesFlag.value : false,
-	}),
+	usePostHog: () => ({ isFeatureEnabled: () => false }),
 }));
 
 vi.mock('@n8n/composables/useDeviceSupport', () => ({
@@ -225,7 +220,6 @@ vi.mock('@n8n/design-system', async (importOriginal) => ({
 	N8nCard: { template: '<div><slot /></div>' },
 	N8nDropdownMenu: { template: '<div><slot name="trigger" /></div>' },
 	N8nHoverCard: { template: '<div><slot name="trigger" /></div>' },
-	N8nHeading: { template: '<div><slot /></div>' },
 	N8nIcon: { name: 'N8nIcon', props: ['icon', 'spin'], template: '<i />' },
 	N8nIconButton: {
 		emits: ['click'],
@@ -314,6 +308,8 @@ vi.mock('@/features/ai/shared/components/ChatInputBase.vue', async () => {
 					},
 					openFilePicker: openFilePickerMock,
 					getInputElement: () => input.value,
+					getEditorElement: () => input.value,
+					getTokenEditor: () => undefined,
 				});
 				return { input };
 			},
@@ -347,6 +343,7 @@ vi.mock('../components/AgentChatMessageList.vue', async () => {
 				'taskTraceRoute',
 				'preparingSummary',
 				'summaryMissing',
+				'testRun',
 				'dockedToolCallId',
 			],
 			emits: ['send-to-assistant', 'increase-budget', 'retry'],
@@ -471,6 +468,7 @@ describe('AgentChatPanel', () => {
 			acceptedMimeTypes: string;
 			beforeSend: NonNullable<InstanceType<typeof AgentChatPanel>['$props']['beforeSend']>;
 			backgroundJobsActive: boolean;
+			sessionFilesEnabled: boolean;
 			increaseBudget: (payload: {
 				field: 'monthlyBudgetUsd' | 'sessionCostCapUsd';
 				amount: number;
@@ -478,12 +476,13 @@ describe('AgentChatPanel', () => {
 			channel: AgentChatChannel;
 			centerEmptyState: boolean;
 			newSession: boolean;
-			clientContext: () => Record<string, unknown> | undefined;
+			clientContext: (message: { text: string }) => Record<string, unknown> | undefined;
 			placeholder: string;
 			placeholderPreview: Readonly<Ref<string | undefined>>;
 			showAttachButton: boolean;
 			interactionExtensions: readonly AgentsChatInteractionExtension[];
 			disabled: boolean;
+			chatMode: 'test' | 'live';
 			inputDraft: string;
 		}> = {},
 		attachTo?: HTMLElement,
@@ -615,6 +614,23 @@ describe('AgentChatPanel', () => {
 				status: 'error',
 			},
 		];
+		const chatModeCases: Array<{ chatMode: 'test' | 'live'; testRun: boolean }> = [
+			{ chatMode: 'test', testRun: true },
+			{ chatMode: 'live', testRun: false },
+		];
+		it.each(chatModeCases)(
+			'tells the message list whether the chat is a test run ($chatMode)',
+			async (input) => {
+				messagesMock.value = failedMessages([]);
+				const wrapper = mountPanel({ chatMode: input.chatMode });
+				await flushPromises();
+				expect(wrapper.findComponent({ name: 'AgentChatMessageList' }).props('testRun')).toBe(
+					input.testRun,
+				);
+				wrapper.unmount();
+			},
+		);
+
 		it('sends the original text and attachment through the normal send action', async () => {
 			const beforeSend = vi.fn();
 			const file = new File(['invoice'], 'invoice.txt', { type: 'text/plain' });
@@ -1041,6 +1057,62 @@ describe('AgentChatPanel', () => {
 				wrapper.unmount();
 			});
 
+			it('does not edit the hidden previewed message with Alt+ArrowUp', async () => {
+				sendMessageMock.mockReturnValue(new Promise(() => {}));
+				const wrapper = mountPanel({ centerEmptyState: true, newSession: true });
+				(wrapper.vm as unknown as PanelVm).sendMessageFromOutside('hello agent');
+				await flushPromises();
+				sendMessageMock.mock.lastCall?.[2]?.('1');
+				queuedMessagesMock.value = [
+					{
+						id: '1',
+						steeringExecutionId: null,
+						message: 'hello agent',
+						createdAt: new Date().toISOString(),
+					},
+				];
+				await flushPromises();
+
+				await wrapper.get('textarea').trigger('keydown', { key: 'ArrowUp', altKey: true });
+				await flushPromises();
+
+				expect(removeQueuedMessageMock).not.toHaveBeenCalled();
+				expect(wrapper.findComponent({ name: 'ChatInputBase' }).props('modelValue')).toBe('');
+				wrapper.unmount();
+			});
+
+			it('edits the last visible queued message with Alt+ArrowUp while previewing the first message', async () => {
+				sendMessageMock.mockReturnValue(new Promise(() => {}));
+				const wrapper = mountPanel({ centerEmptyState: true, newSession: true });
+				(wrapper.vm as unknown as PanelVm).sendMessageFromOutside('hello agent');
+				await flushPromises();
+				sendMessageMock.mock.lastCall?.[2]?.('1');
+				queuedMessagesMock.value = [
+					{
+						id: '2',
+						steeringExecutionId: null,
+						message: 'second message',
+						createdAt: new Date().toISOString(),
+					},
+					{
+						id: '1',
+						steeringExecutionId: null,
+						message: 'hello agent',
+						createdAt: new Date().toISOString(),
+					},
+				];
+				await flushPromises();
+
+				await wrapper.get('textarea').trigger('keydown', { key: 'ArrowUp', altKey: true });
+				await flushPromises();
+
+				expect(removeQueuedMessageMock).toHaveBeenCalledExactlyOnceWith('2');
+				expect(wrapper.findComponent({ name: 'ChatInputBase' }).props('modelValue')).toBe(
+					'second message',
+				);
+				wrapper.unmount();
+			});
+
 			it('keeps the first message as the preview bubble when a second send arrives before the first run starts', async () => {
 				const firstSend = createDeferredPromise<'sent' | 'busy'>();
 				sendMessageMock.mockReturnValueOnce(firstSend.promise);
@@ -1417,25 +1489,27 @@ describe('AgentChatPanel', () => {
 			await flushPromises();
 		};
 
+		const mountFilesPanel = (...[overrides, ...rest]: Parameters<typeof mountPanel>) =>
+			mountPanel({ sessionFilesEnabled: true, ...overrides }, ...rest);
+
 		beforeEach(() => {
-			sessionFilesFlag.value = true;
 			getSessionFilesMock.mockReset();
 			getSessionFilesMock.mockResolvedValue({ files: [file] });
 		});
 
 		it('shows the toggle for a session on every channel', () => {
-			expect(mountPanel({ continueSessionId: 't1' }).find(toggle).exists()).toBe(true);
+			expect(mountFilesPanel({ continueSessionId: 't1' }).find(toggle).exists()).toBe(true);
 			expect(
-				mountPanel({ continueSessionId: 't1', channel: 'n8n-chat' }).find(toggle).exists(),
+				mountFilesPanel({ continueSessionId: 't1', channel: 'n8n-chat' }).find(toggle).exists(),
 			).toBe(true);
-			expect(mountPanel({ continueSessionId: 't1', channel: 'system' }).find(toggle).exists()).toBe(
-				true,
-			);
-			expect(mountPanel().find(toggle).exists()).toBe(false);
+			expect(
+				mountFilesPanel({ continueSessionId: 't1', channel: 'system' }).find(toggle).exists(),
+			).toBe(true);
+			expect(mountFilesPanel().find(toggle).exists()).toBe(false);
 		});
 
 		it('shows the toggle after the host controls of the footer', () => {
-			const wrapper = mountPanel({ continueSessionId: 't1', channel: 'system' }, undefined, {
+			const wrapper = mountFilesPanel({ continueSessionId: 't1', channel: 'system' }, undefined, {
 				'footer-start': '<button data-testid="host-menu" />',
 			});
 
@@ -1446,7 +1520,7 @@ describe('AgentChatPanel', () => {
 		});
 
 		it('lists system agent files with links to the system download route', async () => {
-			const wrapper = mountPanel({ continueSessionId: 't1', channel: 'system' });
+			const wrapper = mountFilesPanel({ continueSessionId: 't1', channel: 'system' });
 
 			await open(wrapper);
 
@@ -1462,14 +1536,17 @@ describe('AgentChatPanel', () => {
 			);
 		});
 
-		it('hides the toggle when the flag is off', () => {
-			sessionFilesFlag.value = false;
-
+		it('hides the toggle when the host does not give session files', () => {
 			expect(mountPanel({ continueSessionId: 't1' }).find(toggle).exists()).toBe(false);
+			expect(
+				mountPanel({ continueSessionId: 't1', channel: 'system', sessionFilesEnabled: false })
+					.find(toggle)
+					.exists(),
+			).toBe(false);
 		});
 
 		it('lists the files with a download link when opened', async () => {
-			const wrapper = mountPanel({ continueSessionId: 't1' });
+			const wrapper = mountFilesPanel({ continueSessionId: 't1' });
 
 			await open(wrapper);
 
@@ -1487,7 +1564,7 @@ describe('AgentChatPanel', () => {
 		});
 
 		it('lists n8n Chat files with links to the n8n Chat download route', async () => {
-			const wrapper = mountPanel({ continueSessionId: 't1', channel: 'n8n-chat' });
+			const wrapper = mountFilesPanel({ continueSessionId: 't1', channel: 'n8n-chat' });
 
 			await open(wrapper);
 
@@ -1504,7 +1581,7 @@ describe('AgentChatPanel', () => {
 		});
 
 		it('closes and clears the list when the session changes', async () => {
-			const wrapper = mountPanel({ continueSessionId: 't1', channel: 'n8n-chat' });
+			const wrapper = mountFilesPanel({ continueSessionId: 't1', channel: 'n8n-chat' });
 			await open(wrapper);
 
 			await wrapper.setProps({ continueSessionId: 't2' });
@@ -1515,7 +1592,7 @@ describe('AgentChatPanel', () => {
 		it('ignores a failed request of the previous session', async () => {
 			const previous = createDeferredPromise<{ files: Array<typeof file> }>();
 			getSessionFilesMock.mockReturnValueOnce(previous.promise);
-			const wrapper = mountPanel({ continueSessionId: 't1' });
+			const wrapper = mountFilesPanel({ continueSessionId: 't1' });
 			await open(wrapper);
 
 			await wrapper.setProps({ continueSessionId: 't2' });
@@ -1528,7 +1605,7 @@ describe('AgentChatPanel', () => {
 		});
 
 		it('reloads the open list when a turn ends', async () => {
-			const wrapper = mountPanel({ continueSessionId: 't1' });
+			const wrapper = mountFilesPanel({ continueSessionId: 't1' });
 			await open(wrapper);
 
 			isStreamingMock.value = true;
@@ -4852,6 +4929,21 @@ describe('AgentChatPanel', () => {
 				);
 			});
 
+			it('renders the composer-header slot above the composer, outside its toolbar', () => {
+				const wrapper = mountPanel({}, undefined, {
+					'composer-header': '<div data-testid="host-mode-toggle" />',
+				});
+
+				const html = wrapper.html();
+				expect(wrapper.find('[data-testid="host-mode-toggle"]').exists()).toBe(true);
+				expect(
+					wrapper.find('[data-testid="chat-input"] [data-testid="host-mode-toggle"]').exists(),
+				).toBe(false);
+				expect(html.indexOf('host-mode-toggle')).toBeLessThan(
+					html.indexOf('data-testid="chat-input"'),
+				);
+			});
+
 			it('renders the composer-attachments slot without staged files', () => {
 				const wrapper = mountPanel({}, undefined, {
 					'composer-attachments': '<span data-testid="host-chip" />',
@@ -5402,6 +5494,26 @@ describe('AgentChatPanel', () => {
 			expect(wrapper.emitted('message-accepted')).toEqual([
 				[{ text: 'use these', files: [], clientContext }],
 			]);
+		});
+
+		it('builds the client context from the text that it sends', async () => {
+			acceptOnSend();
+			const clientContext = vi.fn((message: { text: string }) => ({ sentText: message.text }));
+			const wrapper = mountPanel({ clientContext });
+
+			composerVm(wrapper).sendMessageFromOutside('Fix [@Orders](n8n-resource://workflow/1)');
+			await flushPromises();
+			await flushPromises();
+
+			expect(clientContext).toHaveBeenCalledWith({
+				text: 'Fix [@Orders](n8n-resource://workflow/1)',
+			});
+			expect(sendMessageMock).toHaveBeenCalledWith(
+				'Fix [@Orders](n8n-resource://workflow/1)',
+				undefined,
+				expect.any(Function),
+				{ sentText: 'Fix [@Orders](n8n-resource://workflow/1)' },
+			);
 		});
 
 		describe('sendHostMessage', () => {

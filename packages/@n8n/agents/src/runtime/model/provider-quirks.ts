@@ -1,6 +1,6 @@
-import { splitModelId } from '@n8n/ai-utilities/agent-config';
+import { getGoogleVertexUnderlyingProvider, splitModelId } from '@n8n/ai-utilities/agent-config';
+import { isRecord } from '@n8n/utils/is-record';
 
-import { getGoogleVertexQuirksProvider } from './google-vertex';
 import type { ProviderId } from './provider-credentials';
 import type {
 	AnthropicThinkingConfig,
@@ -274,7 +274,7 @@ export function getModelProviderQuirks(model: ModelConfig): ProviderQuirks {
 	// `googleVertex` is the AI SDK provider prefix of a pre-built Vertex model.
 	const quirksProvider =
 		provider === 'google-vertex' || provider === 'googleVertex'
-			? getGoogleVertexQuirksProvider(modelName, sdk)
+			? getGoogleVertexUnderlyingProvider(modelName, sdk)
 			: provider;
 	return getProviderQuirks(quirksProvider);
 }
@@ -298,6 +298,43 @@ export function resolveDefaultMaxOutputTokens(modelId: string): number | undefin
 		return HIGH_REASONING_DEFAULT_MAX_OUTPUT_TOKENS;
 	}
 	return undefined;
+}
+
+/** Anthropic rejects a fixed thinking budget below this value. */
+const ANTHROPIC_MIN_THINKING_BUDGET = 1024;
+
+/**
+ * The Anthropic SDK adds a fixed thinking budget on top of `maxOutputTokens`.
+ * Split the limit between the two, so that the request carries the limit itself.
+ * The budget gets at most half of the limit, so the answer keeps the other half.
+ * A limit too small for the minimum budget turns thinking off.
+ */
+export function fitThinkingBudgetIntoOutputLimit(
+	limit: number,
+	providerOptions: Record<string, Record<string, unknown>> | undefined,
+): {
+	maxOutputTokens: number;
+	providerOptions: Record<string, Record<string, unknown>> | undefined;
+} {
+	const { thinking, ...anthropic } = providerOptions?.anthropic ?? {};
+	if (
+		!isRecord(thinking) ||
+		thinking.type !== 'enabled' ||
+		typeof thinking.budgetTokens !== 'number'
+	) {
+		return { maxOutputTokens: limit, providerOptions };
+	}
+	const budgetTokens = Math.min(thinking.budgetTokens, Math.floor(limit / 2));
+	if (budgetTokens < ANTHROPIC_MIN_THINKING_BUDGET) {
+		return { maxOutputTokens: limit, providerOptions: { ...providerOptions, anthropic } };
+	}
+	return {
+		maxOutputTokens: limit - budgetTokens,
+		providerOptions: {
+			...providerOptions,
+			anthropic: { ...anthropic, thinking: { ...thinking, budgetTokens } },
+		},
+	};
 }
 
 /** Resolve providerOptions for background LLM calls via the model's registered provider quirks. */

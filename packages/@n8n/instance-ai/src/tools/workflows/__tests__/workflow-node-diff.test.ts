@@ -4,6 +4,7 @@ import {
 	computeChangedNodeNames,
 	downgradeUnchangedNodeBlockers,
 	restoreAutoAttachedCredentials,
+	findChangedNodeSettings,
 } from '../workflow-node-diff';
 import type { ValidationWarning } from '../workflow-validation-warnings';
 
@@ -614,6 +615,19 @@ describe('downgradeUnchangedNodeBlockers', () => {
 			]);
 		});
 
+		it.each([
+			['note', { notes: 'Checked by the security team' }],
+			['note display', { notesInFlow: true }],
+			['webhook ID', { webhookId: 'new-webhook-id' }],
+		])('allows an edit that changes only the %s', (_field, overrides) => {
+			const saved = makeWorkflow([node]);
+			const built = makeWorkflow([{ ...node, ...overrides }]);
+
+			expect(downgradeUnchangedNodeBlockers([finding], built, saved)).toEqual([
+				expect.objectContaining({ code: finding.code, severity: 'informational' }),
+			]);
+		});
+
 		it('keeps the finding blocking for a new node', () => {
 			const built = makeWorkflow([node]);
 
@@ -761,6 +775,25 @@ describe('downgradeUnchangedNodeBlockers', () => {
 			});
 		});
 
+		it('downgrades a temperature finding when resolution attached a credential', () => {
+			const temperatureWarning: ValidationWarning = {
+				...chatModelWarning,
+				message: 'OpenAI Chat Model: Model "gpt-4o-mini" does not accept temperature.',
+				parameterPath: 'options.temperature',
+			};
+			const node = { model: 'gpt-4o-mini', options: { temperature: 0.7 } };
+			const savedWithTemperature = makeWorkflow([chatModel(node, {})]);
+			const built = makeWorkflow([
+				chatModel(node, { openAiApi: { id: 'cred-2', name: 'Other OpenAI' } }),
+			]);
+			const [result] = downgradeUnchangedNodeBlockers(
+				[temperatureWarning],
+				built,
+				savedWithTemperature,
+			);
+			expect(result.severity).toBe('informational');
+		});
+
 		it('keeps the finding blocking without a parameter path', () => {
 			const built = makeWorkflow([chatModel({ model: 'gpt-4o-mini' })]);
 			const [result] = downgradeUnchangedNodeBlockers(
@@ -825,5 +858,65 @@ describe('restoreAutoAttachedCredentials', () => {
 			restored: [],
 			credentials: gatewayCredentials,
 		});
+	});
+});
+
+describe('findChangedNodeSettings', () => {
+	const savedSettings: Array<[keyof NodeJSON, NodeJSON[keyof NodeJSON]]> = [
+		['onError', 'continueRegularOutput'],
+		['executeOnce', true],
+		['retryOnFail', true],
+		['maxTries', 5],
+		['waitBetweenTries', 2000],
+		['alwaysOutputData', true],
+		['extendsCredential', 'gmailOAuth2'],
+		['notes', 'Sends the weekly digest'],
+		['notesInFlow', true],
+		['webhookId', 'saved-webhook-id'],
+	];
+
+	it.each(savedSettings)('reports a node that dropped %s', (field, value) => {
+		const saved = makeWorkflow([makeNode({ [field]: value })]);
+		const built = makeWorkflow([makeNode()]);
+
+		expect(findChangedNodeSettings(built, saved)).toEqual([
+			{ nodeName: 'Send a message', settings: [{ field, saved: value, built: undefined }] },
+		]);
+		// Setup scope stays as it is: the node is still not a changed node.
+		expect(computeChangedNodeNames(built, saved)).toEqual([]);
+	});
+
+	it('reports a setting whose value changed', () => {
+		const saved = makeWorkflow([makeNode({ onError: 'continueRegularOutput' })]);
+		const built = makeWorkflow([makeNode({ onError: 'stopWorkflow' })]);
+
+		expect(findChangedNodeSettings(built, saved)).toEqual([
+			{
+				nodeName: 'Send a message',
+				settings: [{ field: 'onError', saved: 'continueRegularOutput', built: 'stopWorkflow' }],
+			},
+		]);
+	});
+
+	it('treats a false boolean setting and an absent one as equal', () => {
+		const saved = makeWorkflow([makeNode({ executeOnce: false, alwaysOutputData: false })]);
+		const built = makeWorkflow([makeNode()]);
+
+		expect(findChangedNodeSettings(built, saved)).toEqual([]);
+	});
+
+	it('returns no findings when every setting is kept', () => {
+		const settings = Object.fromEntries(savedSettings);
+		const saved = makeWorkflow([makeNode(settings)]);
+		const built = makeWorkflow([makeNode(settings)]);
+
+		expect(findChangedNodeSettings(built, saved)).toEqual([]);
+	});
+
+	it('ignores a node that matches no saved node by ID', () => {
+		const saved = makeWorkflow([makeNode({ onError: 'continueRegularOutput' })]);
+		const built = makeWorkflow([makeNode({ id: 'new-node' })]);
+
+		expect(findChangedNodeSettings(built, saved)).toEqual([]);
 	});
 });

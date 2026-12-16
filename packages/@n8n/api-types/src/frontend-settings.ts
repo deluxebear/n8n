@@ -238,6 +238,12 @@ export interface FrontendSettings {
 	workerPools: {
 		enabled: boolean;
 	};
+	/**
+	 * The service accounts feature (`N8N_ENV_FEAT_SERVICE_ACCOUNTS`).
+	 */
+	serviceAccounts: {
+		enabled: boolean;
+	};
 	collaboration: {
 		crdt: 'off' | 'local' | 'server';
 	};
@@ -359,6 +365,14 @@ export type FrontendModuleSettings = {
 		preferencesEnabled: boolean;
 	};
 
+	/**
+	 * Client settings for the custom MCP servers module.
+	 */
+	'mcp-servers'?: {
+		/** Whether an instance admin allows custom MCP servers on this instance. */
+		enabled: boolean;
+	};
+
 	skills?: {
 		skillSyncEnabled: boolean;
 		skillSyncManagedByEnv: boolean;
@@ -412,6 +426,8 @@ export type FrontendModuleSettings = {
 		browserUseEnabled: boolean;
 		/** Whether the admin turned on the cloud browser. It also needs the rollout flag and the gateway. */
 		cloudBrowserEnabled?: boolean;
+		/** Whether the admin lets users save cloud browser logins on at least some sites. */
+		cloudBrowserSavedLoginsEnabled?: boolean;
 		proxyEnabled: boolean;
 		cloudManaged: boolean;
 		/** Whether model, sandbox, and the explicit web-search decision are configured. */
@@ -477,6 +493,11 @@ export type FrontendModuleSettings = {
 		/** Whether the AI Assistant proxy is available to the agents module. */
 		proxyEnabled: boolean;
 		/**
+		 * Whether agents act as their own service account (`N8N_AGENTS_SERVICE_ACCOUNTS_ENABLED`).
+		 * The editor hides the agent identity UI when this is off.
+		 */
+		serviceAccountsEnabled?: boolean;
+		/**
 		 * Whether users can share agent traces with the n8n team
 		 * (`N8N_AGENTS_ALLOW_REPORTING_TRACES` and the AI Assistant proxy).
 		 */
@@ -506,6 +527,14 @@ export type FrontendModuleSettings = {
 		 * PostHog flag `KNOWLEDGE_COLLECTIONS_FLAG`.
 		 */
 		collectionsEnabled?: boolean;
+	};
+
+	/**
+	 * Client settings for the promotions module.
+	 */
+	promotions?: {
+		/** Whether the project environments feature is available on the instance. */
+		projectEnvironmentsAvailable: boolean;
 	};
 };
 

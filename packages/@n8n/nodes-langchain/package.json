@@ -1,6 +1,6 @@
 {
   "name": "@n8n/n8n-nodes-langchain",
-  "version": "3.5.8",
+  "version": "3.6.4",
   "description": "",
   "main": "index.js",
   "exports": {
@@ -13,6 +13,11 @@
       "types": "./dist/nodes/mcp/McpTrigger/index.d.ts",
       "import": "./dist/nodes/mcp/McpTrigger/index.js",
       "require": "./dist/nodes/mcp/McpTrigger/index.js"
+    },
+    "./custom-model-endpoint": {
+      "types": "./dist/utils/custom-model-endpoint/index.d.ts",
+      "import": "./dist/utils/custom-model-endpoint/index.js",
+      "require": "./dist/utils/custom-model-endpoint/index.js"
     },
     "./package.json": "./package.json"
   },

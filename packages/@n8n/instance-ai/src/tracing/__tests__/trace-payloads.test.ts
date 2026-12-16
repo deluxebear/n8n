@@ -55,7 +55,7 @@ describe('redactLangSmithTelemetrySpan', () => {
 
 		expect(Object.getPrototypeOf(args)).toBe(Object.prototype);
 		const serialized = JSON.stringify(args);
-		expect(serialized).toContain('"__proto__":{"password":"[redacted]"');
+		expect(serialized).toContain('"__proto__":{"password":"[REDACTED:secret]"');
 		expect(serialized).not.toContain('hunter2');
 		expect(serialized).not.toContain('jane.doe@example.com');
 	});

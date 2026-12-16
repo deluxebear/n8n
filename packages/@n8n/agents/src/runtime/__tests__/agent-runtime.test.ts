@@ -44,7 +44,7 @@ import { StreamSink } from '../loop/stream-sink';
 import { DEFAULT_EPISODIC_MEMORY_CAPTURE_TOOL_INSTRUCTION } from '../memory/episodic-memory-defaults';
 import { InMemoryMemory } from '../memory/memory-store';
 import { AgentEventBus } from '../state/event-bus';
-import { StaleResumeError } from '../state/run-state';
+import { RunStateManager, StaleResumeError } from '../state/run-state';
 import {
 	DELEGATE_SUB_AGENT_TOOL_NAME,
 	INLINE_DELEGATE_SUB_AGENT_TOOL_METADATA_KEY,
@@ -517,6 +517,59 @@ describe('AgentRuntime — reasoning from another OpenAI org', () => {
 			expect(sent(3)).toContain('enc_own');
 		},
 	);
+
+	it('strips rejected reasoning without changing a stored pending tool call', async () => {
+		const memory = new InMemoryMemory();
+		await memory.saveThread({ id: persistence.threadId, resourceId: persistence.resourceId });
+		await memory.saveMessages({
+			...persistence,
+			messages: [
+				{
+					id: 'waiting',
+					role: 'assistant',
+					createdAt: new Date('2026-01-01'),
+					content: [
+						{
+							type: 'reasoning',
+							text: '',
+							providerOptions: {
+								openai: { itemId: 'rs_pending', reasoningEncryptedContent: 'enc_pending' },
+							},
+						},
+						{
+							type: 'tool-call',
+							toolCallId: 'pending',
+							toolName: 'check_ledger',
+							input: {},
+							state: 'pending',
+						},
+					],
+				},
+			],
+		});
+
+		const save = vi.spyOn(memory, 'saveMessages');
+		reject();
+		answer('enc_retry');
+		expect(await run(memory, 'generate', 'Continue')).toBeUndefined();
+
+		const stored = (
+			await memory.getMessages(persistence.threadId, { resourceId: persistence.resourceId })
+		).find(({ id }) => id === 'waiting');
+		expect(stored).toEqual(
+			expect.objectContaining({
+				content: expect.arrayContaining([
+					expect.objectContaining({ toolCallId: 'pending', state: 'pending' }),
+				]),
+			}),
+		);
+		expect(JSON.stringify(stored)).not.toContain('enc_pending');
+		expect(save).toHaveBeenCalledWith(
+			expect.objectContaining({
+				messages: expect.arrayContaining([expect.objectContaining({ id: 'waiting' })]),
+			}),
+		);
+	});
 
 	it.each(['generate', 'stream'] as const)(
 		'%s reports the error when the retry fails too',
@@ -1583,6 +1636,64 @@ describe('AgentRuntime — execution counters', () => {
 		expect(resumed.pendingSuspend).toBeUndefined();
 		expect(resumed.toolCalls).toEqual(
 			expect.arrayContaining([expect.objectContaining({ output: { approved: true } })]),
+		);
+	});
+
+	it('lets a resumed run use a deferred tool that was added while the run was suspended', async () => {
+		const runState = new RunStateManager();
+		const makeDeferredTool = (name: string): BuiltTool => ({
+			name,
+			description: `Run ${name}`,
+			inputSchema: z.object({ id: z.string() }),
+			handler: async (input) => await Promise.resolve({ tool: name, input }),
+		});
+		const makeRuntime = (deferredNames: string[]) =>
+			new AgentRuntime({
+				name: 'test',
+				model: 'openai/gpt-4o-mini',
+				instructions: 'You are a test assistant.',
+				tools: [makeInterruptibleTool()],
+				deferredTools: deferredNames.map(makeDeferredTool),
+				toolDeferral: { mode: 'tool-catalog' },
+				runState,
+			});
+
+		generateText.mockResolvedValueOnce(
+			makeGenerateWithToolCalls([
+				{ toolCallId: 'tc-1', toolName: 'approve', args: { question: 'connect?' } },
+			]),
+		);
+		const first = await makeRuntime(['get_cell']).generate('read my page');
+		const { runId, toolCallId } = first.pendingSuspend![0];
+
+		// The host builds the agent again on resume, with the tools of the new connection.
+		generateText
+			.mockResolvedValueOnce(
+				makeGenerateWithToolCalls([
+					{
+						toolCallId: 'tc-2',
+						toolName: 'call_tool',
+						args: { tool: 'notion_search', arguments: { id: 'page-1' } },
+					},
+				]),
+			)
+			.mockResolvedValueOnce(makeGenerateSuccess('done'));
+		const resumed = await makeRuntime(['get_cell', 'notion_search']).resume(
+			'generate',
+			{ approved: true },
+			{ runId, toolCallId },
+		);
+
+		const firstResumedCall = JSON.stringify(
+			(generateText.mock.calls[1][0] as { messages: unknown }).messages,
+		);
+		expect(firstResumedCall).toContain('The tool catalog changed');
+		expect(firstResumedCall).toContain('notion_search');
+		expect(resumed.error).toBeUndefined();
+		expect(resumed.toolCalls).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ output: { tool: 'notion_search', input: { id: 'page-1' } } }),
+			]),
 		);
 	});
 
@@ -4234,6 +4345,110 @@ describe('AgentRuntime — session approvals', () => {
 	);
 });
 
+describe('AgentRuntime — host context', () => {
+	beforeEach(() => generateText.mockReset());
+
+	it('passes the host context of each run to the tool handler, also after a resume', async () => {
+		const received: unknown[] = [];
+		const tool = wrapToolForApproval(
+			{
+				name: 'lookup',
+				description: 'Lookup',
+				inputSchema: z.object({ id: z.string() }),
+				handler: async (input: unknown, ctx) => {
+					received.push(ctx.hostContext);
+					return input;
+				},
+			},
+			{ requireApproval: true },
+		);
+		const checkpointStore = makeClaimingCheckpointStore();
+		const runtime = createRuntimeWithCheckpointStore([tool], checkpointStore);
+		const firstContext = { run: 'first-host-context-marker' };
+		const resumeContext = { run: 'resume' };
+
+		generateText.mockResolvedValueOnce(makeGenerateWithToolCall('tc-1', tool.name, { id: 'a' }));
+		const first = await runtime.generate('Lookup', { hostContext: firstContext });
+		const suspension = first.pendingSuspend![0];
+		expect(received).toEqual([]);
+		// The host context belongs to the run. The checkpoint must not store it.
+		const checkpoint = await checkpointStore.load(first.runId);
+		expect(checkpoint).toBeDefined();
+		expect(JSON.stringify(checkpoint)).not.toContain('first-host-context-marker');
+
+		generateText.mockResolvedValueOnce(makeGenerateSuccess());
+		await runtime.resume(
+			'generate',
+			{ approved: true },
+			{ runId: suspension.runId, toolCallId: suspension.toolCallId, hostContext: resumeContext },
+		);
+
+		expect(received).toEqual([resumeContext]);
+		expect(received[0]).toBe(resumeContext);
+	});
+
+	it('gives each of two overlapping runs on one runtime its own host context', async () => {
+		const received: Array<{ toolCallId?: string; hostContext: unknown }> = [];
+		const bothStarted = createDeferredPromise();
+		let started = 0;
+		const tool = new ToolBuilder('lookup')
+			.description('Lookup')
+			.input(z.object({ id: z.string() }))
+			.handler(async (input, ctx) => {
+				// Hold both handlers until both runs are inside the tool, so the runs overlap.
+				started += 1;
+				if (started === 2) bothStarted.resolve();
+				await bothStarted.promise;
+				received.push({ toolCallId: ctx.toolCallId, hostContext: ctx.hostContext });
+				return input;
+			})
+			.build();
+		const { runtime } = createRuntimeWithTools([tool], 1);
+		let calls = 0;
+		generateText.mockImplementation(async (options?: { messages: Array<{ role: string }> }) => {
+			// A side call without options, such as title generation, gets a plain answer.
+			if (!options) return makeGenerateSuccess();
+			const hasToolResult = options.messages.some((message) => message.role === 'tool');
+			if (hasToolResult) return makeGenerateSuccess();
+			calls += 1;
+			return makeGenerateWithToolCall(`tc-${calls}`, tool.name, { id: String(calls) });
+		});
+		const alice = { requester: 'alice' };
+		const bob = { requester: 'bob' };
+
+		await Promise.all([
+			runtime.generate('Lookup', { hostContext: alice }),
+			runtime.generate('Lookup', { hostContext: bob }),
+		]);
+
+		expect(received).toHaveLength(2);
+		expect(received.map((entry) => entry.hostContext)).toEqual(
+			expect.arrayContaining([alice, bob]),
+		);
+		expect(new Set(received.map((entry) => entry.toolCallId)).size).toBe(2);
+	});
+
+	it('leaves the host context undefined when the caller passes none', async () => {
+		const received: unknown[] = [];
+		const tool = new ToolBuilder('lookup')
+			.description('Lookup')
+			.input(z.object({ id: z.string() }))
+			.handler(async (input, ctx) => {
+				received.push(ctx.hostContext);
+				return input;
+			})
+			.build();
+		const { runtime } = createRuntimeWithTools([tool], 1);
+		generateText
+			.mockResolvedValueOnce(makeGenerateWithToolCall('tc-1', tool.name, { id: 'a' }))
+			.mockResolvedValueOnce(makeGenerateSuccess());
+
+		await runtime.generate('Lookup');
+
+		expect(received).toEqual([undefined]);
+	});
+});
+
 type ClaimingCheckpointStore = CheckpointStore & {
 	claimForResume: MockedFunction<ClaimForResume>;
 };
@@ -5791,9 +6006,17 @@ describe('AgentRuntime — concurrent tool execution', () => {
 		const result = await runtime.generate('run tools');
 
 		expect(result.finishReason).toBe('stop');
-		// Successful tool call is recorded in toolCalls summary
+		// Successful and failed tool calls are both recorded in toolCalls summary
 		expect(result.toolCalls).toBeDefined();
 		expect(result.toolCalls!.some((tc) => tc.tool === 'success_tool')).toBe(true);
+		expect(result.toolCalls).toContainEqual(
+			expect.objectContaining({
+				tool: 'error_tool',
+				input: {},
+				output: undefined,
+				error: 'Error: tool failed',
+			}),
+		);
 	});
 
 	it('toolName is stored in pendingToolCalls and accessible without findToolName', async () => {
@@ -8046,6 +8269,67 @@ describe('AgentRuntime.resume() — checkpoint lifecycle', () => {
 		expect(third.finishReason).toBe('stop');
 	});
 
+	it('continues a resumed tool with its result and the conversation that happened while it waited', async () => {
+		const memory = new InMemoryMemory();
+		const persistence = { threadId: 'thread-1', resourceId: 'user-1' };
+		const handler = vi.fn(async (_input: unknown, ctx: InterruptibleToolContext) =>
+			typeof ctx.resumeData === 'object' &&
+			ctx.resumeData !== null &&
+			'approved' in ctx.resumeData &&
+			ctx.resumeData.approved === true
+				? { count: 82 }
+				: await ctx.suspend({ reason: 'needs approval' }),
+		);
+		const followUp = vi.fn(async () => ({ saved: true }));
+		const config = {
+			name: 'test',
+			model: 'openai/gpt-4o-mini',
+			instructions: 'You are a test assistant.',
+			memory,
+			tools: [makeSuspendingTool('suspend_tool', handler), makeMockTool('save_count', followUp)],
+		};
+		const runtime = new AgentRuntime({ ...config, checkpointStorage: 'memory' });
+		generateText.mockResolvedValueOnce(
+			makeGenerateWithToolCalls([{ toolCallId: 'tc-1', toolName: 'suspend_tool', args: {} }]),
+		);
+		const first = await runtime.generate('Check the ledger', { persistence });
+		const { runId, toolCallId } = first.pendingSuspend![0];
+		const reSuspended = await runtime.resume(
+			'generate',
+			{ approved: false },
+			{
+				runId,
+				toolCallId,
+				continuationInstruction: 'Continue the original request.',
+			},
+		);
+		expect(reSuspended.pendingSuspend).toHaveLength(1);
+
+		generateText.mockResolvedValueOnce(makeGenerateSuccess('I will save the total.'));
+		await new AgentRuntime(config).generate('Save the count once it is ready.', { persistence });
+
+		streamText
+			.mockReturnValueOnce(
+				makeStreamWithToolCalls([{ toolCallId: 'tc-2', toolName: 'save_count', args: {} }]),
+			)
+			.mockReturnValueOnce(makeStreamSuccess('I saved the count of 82 rows.'));
+		const resumed = await runtime.resume('stream', { approved: true }, { runId, toolCallId });
+		const chunks = await collectChunks(resumed.stream);
+
+		expect(handler).toHaveBeenCalledTimes(3);
+		expect(followUp).toHaveBeenCalledOnce();
+		expect(streamText).toHaveBeenCalledTimes(2);
+		const modelInput = JSON.stringify(streamText.mock.calls[0][0].messages);
+		expect(modelInput).toContain('Check the ledger');
+		expect(modelInput).toContain('"count":82');
+		expect(modelInput).toContain('Save the count once it is ready.');
+		expect(modelInput).toContain('I will save the total.');
+		expect(modelInput).toContain('Continue the original request.');
+		expect(chunks).toContainEqual(
+			expect.objectContaining({ type: 'text-delta', delta: 'I saved the count of 82 rows.' }),
+		);
+	});
+
 	it('deletes the checkpoint after a resumed stream run completes', async () => {
 		const { runtime } = createRuntimeWithTools([makeApprovalTool()], 1);
 
@@ -8337,8 +8621,9 @@ describe('reasoning', () => {
 
 		const callArgs = generateText.mock.calls[0][0] as Record<string, unknown>;
 		expect(callArgs.reasoning).toBe('high');
+		// The call-level cache marker moves to the last message, so no Anthropic option is left.
 		expect((callArgs.providerOptions as Record<string, Record<string, unknown>>).anthropic).toEqual(
-			{ cacheControl: { type: 'ephemeral' } },
+			{},
 		);
 	});
 

@@ -22,12 +22,14 @@ export * from './schemas/mcp-tool-permissions.schema';
 export * from './instance-registry-types';
 export type * from './instance-reporting';
 export type * from './worker-pools';
+export type * from './workflow-statistics';
 export * from './node-type-availability';
 export type * from './sub-workflow-policy-check';
 export type * from './credential-type-availability';
 export type * from './instance-type-access';
 export type * from './project-type-access';
 export type * from './project-policies';
+export type * from './team-project-type-access';
 export type * from './type-usage';
 export type * from './transfer-preview';
 export type * from './transfer-result';
@@ -171,6 +173,7 @@ export {
 	agentIdParamSchema,
 	agentVersionIdParamSchema,
 	aiPreferenceIdParamSchema,
+	skillIdParamSchema,
 	columnIdParamSchema,
 	communityPackageNameParamSchema,
 	credentialIdParamSchema,
@@ -179,6 +182,7 @@ export {
 	credentialTypePolicyScopeIdParamSchema,
 	dataTableIdParamSchema,
 	executionIdParamSchema,
+	executionLimitPolicyIdParamSchema,
 	nodeTypePolicyIdParamSchema,
 	nodeTypePolicyScopeIdParamSchema,
 	folderIdParamSchema,
@@ -508,7 +512,6 @@ export {
 	EVAL_VENDOR_SDK_INTERCEPTION_FLAG,
 	CONFIG_EVALUATIONS_FLAG,
 	CONFIG_EVALUATIONS_ENABLED_VARIANT,
-	AI_ASSISTANT_AT_MENTIONS_FLAG,
 	INSTANCE_AI_CONVERSATION_HISTORY_FLAG,
 	INSTANCE_AI_CONVERSATION_HISTORY_ENABLED_VARIANT,
 	INSTANCE_AI_DRAFT_WORKFLOW_PREVIEW_FLAG,
@@ -521,6 +524,7 @@ export {
 	INSTANCE_AI_APPROVAL_MODES_FLAG,
 	INSTANCE_AI_EMPTY_PREFERENCES_NOTE_FLAG,
 	INSTANCE_AI_CLOUD_BROWSER_FLAG,
+	INSTANCE_AI_SANDBOX_FILES_FLAG,
 	INSTANCE_CONTEXT_SURFACE_DEPTH,
 	instanceContextSurfaceSchema,
 	instanceContextReachSchema,
@@ -552,8 +556,12 @@ export {
 	GATEWAY_CONFIRMATION_REQUIRED_PREFIX,
 	InstanceAiSendMessageRequest,
 	InstanceAiEvalExecutionRequest,
+	InstanceAiEvalSimAdminRequest,
+	InstanceAiEvalSimRequestRequest,
+	InstanceAiEvalSimPollRequest,
 	InstanceAiEvalAgentExecutionRequest,
 	InstanceAiEvalCredentialAllowlistRequest,
+	InstanceAiEvalThreadSimRequest,
 	InstanceAiEvalCredentialTestTargetRequest,
 	InstanceAiAssistantEvalCreateThreadRequest,
 	InstanceAiAssistantEvalThreadOverridesRequest,
@@ -571,6 +579,8 @@ export {
 	InstanceAiCloudBrowserReturnControlRequest,
 	type InstanceAiCloudBrowserReturnControlResponse,
 	type InstanceAiSavedLogin,
+	type InstanceAiSavedLoginsMode,
+	type InstanceAiModelApiFormat,
 	type InstanceAiSavedLoginsResponse,
 	type InstanceAiCloudBrowserLoginToSaveResponse,
 	InstanceAiEnsureThreadRequest,
@@ -611,7 +621,14 @@ export {
 	InstanceAiVerifySandboxRequest,
 	InstanceAiVerifySearchRequest,
 	instanceAiEvalSeedDataTableSchema,
+	instanceAiEvalAgentRunOptionsSchema,
+	instanceAiEvalAgentApprovalPolicySchema,
 	instanceAiEvalSeedAgentSchema,
+	instanceAiEvalSeedKnowledgeFileSchema,
+	INSTANCE_AI_EVAL_SEED_KNOWLEDGE_FILE_MAX_BYTES,
+	INSTANCE_AI_EVAL_SEED_KNOWLEDGE_FILE_MAX_COUNT,
+	INSTANCE_AI_EVAL_SEED_KNOWLEDGE_TOTAL_MAX_BYTES,
+	findSeedKnowledgeFileIssues,
 	instanceAiEvalSeedFolderSchema,
 	instanceAiEvalSeedArtifactIdSchema,
 	findUnbackedSeedWorkflowTools,
@@ -627,9 +644,11 @@ export {
 	INSTANCE_AI_PREFILL_TYPE_FALLBACK,
 	instanceAiPromptConfigurationSchema,
 	INSTANCE_AI_RUN_LIMIT_REASONS,
+	instanceAiSavedLoginsModeSchema,
 	INSTANCE_AI_AGENT_FEEDBACK_CATEGORIES,
 	INSTANCE_AI_AGENT_FEEDBACK_SEVERITIES,
 	agentFeedbackToolInputSchema,
+	INSTANCE_AI_EVAL_SCENARIO_HINTS_MAX_LENGTH,
 } from './schemas/instance-ai.schema';
 
 export type {
@@ -812,14 +831,26 @@ export type {
 	InstanceAiEvalRewrittenCredential,
 	InstanceAiEvalLlmUsage,
 	InstanceAiEvalExecutionResult,
+	InstanceAiEvalSimAdminResult,
+	InstanceAiEvalSimRequestResult,
+	InstanceAiEvalSimPollResult,
 	InstanceAiEvalAgentToolCallRecord,
 	InstanceAiEvalAgentModelTurnRecord,
 	InstanceAiEvalAgentScenarioSeed,
 	InstanceAiEvalAgentSkippedFeature,
 	InstanceAiEvalAgentExecutionResult,
+	InstanceAiEvalAgentThreadEcho,
+	InstanceAiEvalAgentThreadTurn,
+	InstanceAiEvalAgentRunOptions,
+	InstanceAiEvalAgentPinnedClock,
+	InstanceAiEvalAgentApprovalPolicy,
+	InstanceAiEvalAgentMemoryState,
+	InstanceAiEvalAgentMemoryTask,
+	InstanceAiEvalAgentSideCallUsage,
 	InstanceAiEvalSeedWorkflow,
 	InstanceAiEvalSeedDataTable,
 	InstanceAiEvalSeedAgent,
+	InstanceAiEvalSeedKnowledgeFile,
 	InstanceAiEvalSeedFolder,
 } from './schemas/instance-ai.schema';
 
@@ -852,6 +883,14 @@ export type {
 	AssistantPreferenceCardUndoResponse,
 	AssistantPreferenceCardEditResponse,
 } from './schemas/assistant-preference-cards.schema';
+
+export type {
+	AssistantUsageSummary,
+	AssistantUsageDay,
+	AssistantUsageResponse,
+	AssistantUsageUser,
+	AssistantUsageUsersResponse,
+} from './schemas/assistant-usage.schema';
 
 export {
 	assistantAgentTargetSchema,
@@ -935,6 +974,7 @@ export {
 export {
 	MCP_AGENT_SCOPES,
 	MCP_SKILL_SCOPES,
+	MCP_CUSTOM_SERVER_SCOPES,
 	MCP_PREFERENCE_SCOPES,
 	MCP_INSTANCE_SCOPES,
 	MCP_CLIENT_BRAND_MATCHERS,
@@ -1088,6 +1128,8 @@ export {
 	MOONSHOTAI_KIMI_K3_MODEL_ID,
 	MOONSHOTAI_KIMI_K3_MODEL_NAME,
 	MOONSHOTAI_KIMI_K3_PROVIDER,
+	findCustomModelDefaults,
+	hasCustomModelDefaults,
 	isMoonshotaiKimiK3ModelId,
 } from './constants/instance-ai-models';
 export {
@@ -1109,6 +1151,7 @@ export {
 	autoApprovalPayloadSchema,
 	DATA_TABLE_CHANGE_SEVERITY,
 	isSessionGrantableDataTableAction,
+	MAX_APPROVAL_FILE_NAMES,
 	type InstanceAiApprovalAskReason,
 	type InstanceAiApprovalDetails,
 	type InstanceAiDataTableChangeDetails,

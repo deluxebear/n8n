@@ -424,7 +424,7 @@ export const INSTANCE_AI_TELEMETRY = defineTelemetryEvents({
 	INSPIRATION_FROM_TAXONOMY_EXPOSED: {
 		name: 'AI Assistant inspiration from taxonomy exposed',
 		description:
-			'A sales-and-marketing respondent assigned to 142_aia_inspiration_from_taxonomy_v3 reached the n8n Assistant empty state, the view that shows the prompt suggestions, including the control variant. Fires once per visit. Does not fire on a thread, nor for the proactive starter, split empty-state, n8n Chat agent picker, or workflow-preview layouts, which replace this suggestion list. Not fired for any other experiment.',
+			'A sales-and-marketing respondent assigned to 142_aia_inspiration_from_taxonomy_v3 reached the n8n Assistant empty state, the view that shows the prompt suggestions, including the control variant. Fires once per visit. Does not fire on a thread, nor for the proactive starter, split empty-state, or workflow-preview layouts, which replace this suggestion list. Does not fire while the n8n Chat agent picker shows agents. Fires when the picker loads no agents and gives the suggestion list back. Not fired for any other experiment.',
 		properties: z.object({
 			variant: taxonomyInspirationVariant.describe(
 				'Variant of the 142_aia_inspiration_from_taxonomy_v3 feature flag the user saw: control or variant',
@@ -542,6 +542,16 @@ export const INSTANCE_AI_TELEMETRY = defineTelemetryEvents({
 			decision: z.enum(['approve', 'ask']).describe('approve ran the action without a card'),
 			decided_by: z.enum(instanceAiAutoApprovalDeciderSchema.options),
 			judge_failed: z.boolean().describe('The judge model failed or timed out, so the card showed'),
+			judge_failure_reason: z
+				.enum(['timeout', 'stopped', 'invalid_output', 'http_error', 'network_error', 'unknown'])
+				.optional()
+				.describe(
+					'Why the judge failed. timeout: the review deadline ended the call. stopped: the run stopped during the review. invalid_output: the model answered without a valid verdict. http_error: the provider answered with an error status (see judge_http_status). network_error: the provider did not answer. Absent when the judge did not fail',
+				),
+			judge_http_status: z
+				.number()
+				.optional()
+				.describe('The HTTP status of the provider answer when judge_failure_reason is http_error'),
 			judge_duration_ms: z.number().optional().describe('The judge model call alone'),
 			review_duration_ms: z
 				.number()
@@ -1064,6 +1074,38 @@ export const INSTANCE_AI_TELEMETRY = defineTelemetryEvents({
 			has_query: z.boolean().describe('Whether a name filter was also passed'),
 			result_count: z.number().int().describe('Rows returned on this page'),
 			total: z.number().int().describe('Rows matching every filter, ignoring limit'),
+		}),
+	},
+	BUILDER_EXECUTED_WORKFLOW: {
+		name: 'Builder executed workflow',
+		description:
+			'The n8n Assistant ran a workflow or a single node. Fires once per run when the run ends, fails to start, or is refused. Fires only in a conversation thread. run_kind tells the runs that a user or the agent asked for from the verification runs of the builder.',
+		properties: z.object({
+			user_id: z.string(),
+			thread_id: z.string(),
+			workflow_id: z.string(),
+			executed_by: z.literal('ai'),
+			pinned_node_count: z.number().int().describe('Nodes whose output came from pin data'),
+			exec_type: z
+				.string()
+				.describe(
+					"The execution mode of the run, for example 'manual', 'trigger' or 'webhook'. 'step' for a single-node run",
+				),
+			run_kind: z
+				.enum(['execution', 'verification', 'step'])
+				.describe(
+					"Why the run happened. 'execution': the user or the agent asked to run the workflow. 'verification': the builder tested its own work. 'step': a single-node run",
+				),
+			input_mode: z
+				.enum(['chain', 'reused-execution', 'mocked'])
+				.optional()
+				.describe('Where the input of a single-node run came from. Only on step runs'),
+			status: z.enum(['running', 'success', 'error', 'waiting', 'unknown']),
+			error: z
+				.string()
+				.optional()
+				.meta({ deprecated: true })
+				.describe('Deprecated: the error message of the run. No longer emitted.'),
 		}),
 	},
 	USER_STARTED_AI_ASSISTANT_ONBOARDING: {

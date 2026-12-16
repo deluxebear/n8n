@@ -21,6 +21,7 @@ import { detectPythonCodeConstraints } from './detect-python-code-constraints';
 import { detectSlackBlocksShape } from './detect-slack-blocks-shape';
 import { detectUnparseableOpenAiSchema } from './detect-unparseable-openai-schema';
 import { detectWrongKindLocatorValues } from './detect-wrong-kind-locator';
+import type { RequestedCredentialNames } from './resolve-credentials';
 import { collectHostSdkValidatorWarnings } from './host-sdk-validation';
 import { findStickyNoteWraps, rewrapStickyNotes } from './sticky-note-wrapping';
 import { collectValidationIssues, type ValidationWarning } from './workflow-validation-warnings';
@@ -52,6 +53,8 @@ export type WorkflowSourceCompileResult =
 			success: true;
 			workflow: WorkflowJSON;
 			declaredOutputFixtures?: NonNullable<WorkflowJSON['pinData']>;
+			/** Names of `newCredential('name')` slots without an id. See `resolveCredentials`. */
+			newCredentialNames?: RequestedCredentialNames;
 			warnings: ValidationWarning[];
 			compiler: WorkflowSourceCompiler;
 	  }
@@ -67,6 +70,7 @@ interface SandboxWorkflowBuildOutput {
 	success: boolean;
 	workflow?: WorkflowJSON;
 	declaredOutputFixtures?: NonNullable<WorkflowJSON['pinData']>;
+	newCredentialNames?: RequestedCredentialNames;
 	warnings?: ValidationWarning[];
 	errors?: string[];
 }
@@ -299,6 +303,23 @@ function parseSandboxDeclaredOutputFixtures(
 	return Object.keys(fixtures).length > 0 ? fixtures : undefined;
 }
 
+function parseSandboxNewCredentialNames(value: unknown): RequestedCredentialNames | undefined {
+	if (!isRecord(value)) return undefined;
+
+	// Node names are free-form, so key both levels without a prototype.
+	const names: RequestedCredentialNames = Object.create(null);
+	for (const [nodeName, byType] of Object.entries(value)) {
+		if (!isRecord(byType)) continue;
+		for (const [credentialType, name] of Object.entries(byType)) {
+			if (typeof name !== 'string') continue;
+			names[nodeName] ??= Object.create(null);
+			names[nodeName][credentialType] = name;
+		}
+	}
+
+	return Object.keys(names).length > 0 ? names : undefined;
+}
+
 function parseSandboxBuildOutput(stdout: string): SandboxWorkflowBuildOutput | undefined {
 	const lastJsonLine = stdout
 		.trim()
@@ -322,6 +343,7 @@ function parseSandboxBuildOutput(stdout: string): SandboxWorkflowBuildOutput | u
 		success: parsed.success,
 		workflow: isWorkflowJson(parsed.workflow) ? parsed.workflow : undefined,
 		declaredOutputFixtures: parseSandboxDeclaredOutputFixtures(parsed.declaredOutputFixtures),
+		newCredentialNames: parseSandboxNewCredentialNames(parsed.newCredentialNames),
 		warnings: parseSandboxWarnings(parsed.warnings),
 		errors: parseSandboxErrors(parsed.errors),
 	};
@@ -420,6 +442,9 @@ async function compileTypeScriptWorkflowSource(
 		success: true,
 		workflow: buildOutput.workflow,
 		declaredOutputFixtures: buildOutput.declaredOutputFixtures,
+		...(buildOutput.newCredentialNames
+			? { newCredentialNames: buildOutput.newCredentialNames }
+			: {}),
 		warnings: [
 			...sandboxWarnings,
 			...collectHostSdkValidatorWarnings(

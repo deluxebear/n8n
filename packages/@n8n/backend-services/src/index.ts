@@ -26,8 +26,13 @@ export {
 	toEndedFactsFromRun,
 } from './executions/execution-ledger-ended-facts';
 export {
+	CredentialConnectionCleanupProxy,
+	type CredentialConnectionCleanupProvider,
+} from './credentials/credential-connection-cleanup-proxy.service';
+export {
 	CredentialsFinderService,
 	CREDENTIAL_USABILITY_SCOPES,
+	type CredentialUsabilityOptions,
 	type UnusableCredential,
 } from './credentials/credentials-finder.service';
 export {
@@ -75,6 +80,7 @@ export {
 export { WorkflowProjectService } from './services/workflow-project.service';
 export {
 	OwnershipTransferHandlerRegistry,
+	type AfterUserDeleted,
 	type ProjectOwnershipTransferHandler,
 	type UserDeletionActor,
 	type UserDeletionContext,

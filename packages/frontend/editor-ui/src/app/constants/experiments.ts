@@ -2,11 +2,12 @@ import {
 	AGENTS_N8N_CHAT_FLAG,
 	CUSTOM_MCP_SERVERS_FLAG,
 	CUSTOM_MCP_SERVERS_FLAG_VARIANT,
-	AI_ASSISTANT_AT_MENTIONS_FLAG,
 	INSTANCE_AI_CLOUD_BROWSER_FLAG,
 	INSTANCE_AI_CONCISE_STYLE_FLAG,
 	INSTANCE_AI_DRAFT_WORKFLOW_PREVIEW_FLAG,
 	INSTANCE_AI_SETUP_PANEL_FLAG,
+	RECOMMENDED_SKILLS_FLAG,
+	RECOMMENDED_SKILLS_VARIANTS,
 	WORKFLOWS_IN_SKILLS_FLAG,
 	UNPUBLISHED_WORKFLOWS_REMINDER_FLAG,
 } from '@n8n/api-types';
@@ -156,12 +157,8 @@ export const INSTANCE_AI_CONCISE_STYLE_EXPERIMENT = createExperiment(
 );
 
 export const INSTANCE_AI_SETUP_PANEL_EXPERIMENT = createExperiment(INSTANCE_AI_SETUP_PANEL_FLAG);
-export const AI_ASSISTANT_AT_MENTIONS_EXPERIMENT = createExperiment(AI_ASSISTANT_AT_MENTIONS_FLAG);
 
 export const WORKFLOWS_IN_SKILLS_EXPERIMENT = createExperiment(WORKFLOWS_IN_SKILLS_FLAG);
-
-/** Boolean flag. New threads of the user run on the Assistant agent, if the instance runs it. */
-export const INSTANCE_AI_ASSISTANT_AGENT_EXPERIMENT = createExperiment('141_assistant_agent');
 
 /** Boolean flag. Shows the model training opt-out until the announcement goes out. */
 export const MODEL_TRAINING_OPT_OUT_EXPERIMENT = createExperiment('149_model_training_opt_out');
@@ -197,6 +194,7 @@ export const AGENTS_N8N_CHAT_EXPERIMENT = createExperiment(AGENTS_N8N_CHAT_FLAG,
 	control: 'control',
 	variantA: 'variant-a',
 	variantB: 'variant-b',
+	variantC: 'variant-c',
 });
 
 /**
@@ -213,7 +211,10 @@ export const PREFERENCES_EMPTY_STATE_EXPERIMENT = createExperiment('127_preferen
 	assistant: 'assistant',
 });
 
-export const RECOMMENDED_SKILLS_EXPERIMENT = createExperiment('143_recommended_skills');
+export const RECOMMENDED_SKILLS_EXPERIMENT = createExperiment(
+	RECOMMENDED_SKILLS_FLAG,
+	RECOMMENDED_SKILLS_VARIANTS,
+);
 
 /** Boolean flag. It gates the node version picker in the node settings. */
 export const NODE_VERSION_PICKER_EXPERIMENT = createExperiment('154_node_version_picker');
@@ -261,6 +262,10 @@ export const AGENT_BUILDER_TEST_TOGGLE_EXPERIMENT = createExperiment(
 export const AGENT_SETUP_HEADER_EXPERIMENT = createExperiment('136_agent_setup_header');
 /** A/B test. The `variant` arm shows agent triggers first and restyles the trigger section. */
 export const AGENT_TRIGGER_REDESIGN_EXPERIMENT = createExperiment('143_agent_trigger_redesign');
+/** A/B test. The `variant` arm groups tools, sub-agents, and skills as sub-sections of Capabilities. */
+export const AGENT_CAPABILITIES_SUBSECTIONS_EXPERIMENT = createExperiment(
+	'157_agent_capabilities_subsections',
+);
 
 /** Per-instance rollout of custom MCP servers. Only `test` turns the feature on. */
 export const CUSTOM_MCP_SERVERS_EXPERIMENT = createExperiment(CUSTOM_MCP_SERVERS_FLAG, {
@@ -317,6 +322,7 @@ export const UNPUBLISHED_WORKFLOWS_REMINDER_EXPERIMENT = createExperiment(
 export const EXPERIMENTS_TO_TRACK = [
 	AGENT_SETUP_HEADER_EXPERIMENT.name,
 	AGENT_TRIGGER_REDESIGN_EXPERIMENT.name,
+	AGENT_CAPABILITIES_SUBSECTIONS_EXPERIMENT.name,
 	CUSTOM_MCP_SERVERS_EXPERIMENT.name,
 	AGENT_BUILDER_CHAT_WIDTH_EXPERIMENT.name,
 	AGENT_BUILDER_TEST_TOGGLE_EXPERIMENT.name,
@@ -324,7 +330,6 @@ export const EXPERIMENTS_TO_TRACK = [
 	MCP_DISCOVERY_EXPERIMENT.name,
 	// EOF Experiment cleanup
 	INSTANCE_AI_SETUP_PANEL_EXPERIMENT.name,
-	AI_ASSISTANT_AT_MENTIONS_EXPERIMENT.name,
 	INSTANCE_AI_DRAFT_WORKFLOW_PREVIEW_EXPERIMENT.name,
 	INSTANCE_AI_CONCISE_STYLE_EXPERIMENT.name,
 	EXTRA_TEMPLATE_LINKS_EXPERIMENT.name,
@@ -365,7 +370,6 @@ export const EXPERIMENTS_TO_TRACK = [
 	INSTANCE_AI_INSPIRATION_FROM_TAXONOMY_EXPERIMENT.name,
 	// EOF Experiment cleanup
 	WORKFLOWS_IN_SKILLS_EXPERIMENT.name,
-	INSTANCE_AI_ASSISTANT_AGENT_EXPERIMENT.name,
 	INSTANCE_AI_CLOUD_BROWSER_EXPERIMENT.name,
 	WORKFLOW_PREVIEWS_ABOVE_ASSISTANT_EXPERIMENT.name,
 	AGENTS_LIST_EMPTY_STATE_TEMPLATES_EXPERIMENT.name,

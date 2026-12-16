@@ -126,7 +126,6 @@ import LimitedModeNotice from './components/LimitedModeNotice.vue';
 import ModelTrainingNotice from './components/ModelTrainingNotice.vue';
 import CreditWarningBanner from '@/features/ai/assistant/components/Agent/CreditWarningBanner.vue';
 import ProjectSelect from './components/ProjectSelect.vue';
-import { useIsAssistantAtMentionsEnabled } from '@/features/ai/assistant-at-mentions/composables/useIsAssistantAtMentionsEnabled';
 import {
 	EMPTY_ASSISTANT_MENTION_COUNTS,
 	type AssistantMentionCounts,
@@ -216,7 +215,6 @@ const rootStore = useRootStore();
 const toast = useToast();
 const telemetry = useTelemetry();
 const i18n = useI18n();
-const mentionsEnabled = useIsAssistantAtMentionsEnabled();
 // Opening a new conversation drops the tab title of the thread we came from —
 // this view mounts on every entry to the empty route, the parent layout doesn't.
 useDocumentTitle().set(i18n.baseText('instanceAi.view.title'));
@@ -243,7 +241,8 @@ const forcesDefaultEmptyLayout = computed(
 	() => isCreatingApp.value || isAgentsN8nChatVariantA.value,
 );
 // The picker reports when it loaded no agents (or failed), and then gives its
-// place back to the default suggestions and workflow preview.
+// place back to the normal suggestion chain and workflow preview. The layout
+// stays forced, so the composer does not remount when the picker empties.
 const isAgentPickerEmpty = ref(false);
 const showAgentPicker = computed(
 	() => isAgentsN8nChatVariantA.value && !isCreatingApp.value && !isAgentPickerEmpty.value,
@@ -291,7 +290,8 @@ const shouldTrackPersonalizedPromptSuggestionsExposure = computed(
 	() =>
 		typeof personalizedPromptSuggestionsVariant.value === 'string' &&
 		!showProactiveStarter.value &&
-		!forcesDefaultEmptyLayout.value &&
+		!isCreatingApp.value &&
+		!showAgentPicker.value &&
 		!showWorkflowPreviewsAboveAssistant.value && // Experiment cleanup (124_workflow_previews_above_assistant)
 		settingsStore.isWorkflowBuilderAvailable,
 );
@@ -310,10 +310,12 @@ watch(
 		() => appSettingsStore.isCloudDeployment,
 		() => cloudPlanStore.state.initialized,
 		() => cloudPlanStore.currentUserCloudInfo,
+		showAgentPicker,
 	],
 	() => {
 		if (!isTaxonomyExperimentAssigned.value) return;
 		if (!appSettingsStore.isCloudDeployment || !cloudPlanStore.state.initialized) return;
+		if (showAgentPicker.value) return;
 
 		const segment = resolveTaxonomySegment(
 			cloudPlanStore.currentUserCloudInfo?.information ?? null,
@@ -341,9 +343,11 @@ const shouldTrackInspirationFromTaxonomyExposure = computed(() => {
 	}
 
 	// These layouts replace the suggestion list on the Assistant empty state.
+	// The n8n Chat agent picker replaces it only while it has agents to show.
 	if (
 		showProactiveStarter.value ||
-		forcesDefaultEmptyLayout.value ||
+		isCreatingApp.value ||
+		showAgentPicker.value ||
 		showWorkflowPreviewsAboveAssistant.value
 	) {
 		return false;
@@ -574,17 +578,9 @@ const emptyStatePromptSuggestionProps = computed(() => {
 	}
 
 	// Variant A shows the agent picker, not suggestion chips. With no agents it
-	// shows the default suggestions, which match its default title.
-	if (isAgentsN8nChatVariantA.value) {
-		if (showAgentPicker.value) {
-			return { placeholderKey: INSTANCE_AI_WORKFLOW_PREVIEW_SUGGESTIONS_PLACEHOLDER_KEY };
-		}
-		return {
-			suggestions: INSTANCE_AI_WORKFLOW_PREVIEW_SUGGESTIONS,
-			suggestionsComponent: WorkflowPreviewSuggestions,
-			suggestionCatalogVersion: INSTANCE_AI_WORKFLOW_PREVIEW_SUGGESTIONS_VERSION,
-			placeholderKey: INSTANCE_AI_WORKFLOW_PREVIEW_SUGGESTIONS_PLACEHOLDER_KEY,
-		};
+	// falls through to the normal suggestion chain below.
+	if (showAgentPicker.value) {
+		return { placeholderKey: INSTANCE_AI_WORKFLOW_PREVIEW_SUGGESTIONS_PLACEHOLDER_KEY };
 	}
 
 	if (showProactiveStarter.value) {
@@ -670,8 +666,8 @@ const showClaudeBeforeSuggestions = computed(
 const emptyStateTitleKey = computed<BaseTextKey>(() => {
 	if (isCreatingApp.value) return 'apps.assistant.empty.title';
 
-	// Variant A keeps the default empty-state title.
-	if (isAgentsN8nChatVariantA.value) {
+	// Variant A keeps the default empty-state title while its agent picker shows.
+	if (showAgentPicker.value) {
 		return INSTANCE_AI_WORKFLOW_PREVIEW_SUGGESTIONS_TITLE_KEY;
 	}
 	if (
@@ -691,7 +687,7 @@ const emptyStateTitleKey = computed<BaseTextKey>(() => {
 
 // The Assistant agent accepts only the files it can read. Check them on drop, not at send.
 const composerAcceptedMimeTypes = computed(() =>
-	settingsStore.newThreadsUseAssistantAgent ? ASSISTANT_AGENT_ACCEPTED_MIME_TYPES : undefined,
+	settingsStore.isAssistantAgentEnabled ? ASSISTANT_AGENT_ACCEPTED_MIME_TYPES : undefined,
 );
 
 const chatInputRef = ref<InstanceType<typeof InstanceAiInput> | null>(null);
@@ -901,7 +897,7 @@ async function handleSubmit(
 	// The composer becomes empty before navigation finishes. Ignore any outstanding Cloud claim.
 	hasSubmittedFromView = true;
 	// EOF Experiment cleanup
-	if (settingsStore.newThreadsUseAssistantAgent) {
+	if (settingsStore.isAssistantAgentEnabled) {
 		await startAssistantAgentThread(
 			selectedProject.value,
 			message,
@@ -1170,8 +1166,9 @@ async function handleWorkflowPreviewExampleUse(
 						:is-submitting="isStartingThread"
 						:is-out-of-credits="isOutOfCredits"
 						:is-workflow-builder-available="settingsStore.isWorkflowBuilderAvailable"
-						:mentions-enabled="mentionsEnabled"
+						mentions-enabled
 						:mention-project-id="selectedProject"
+						:inline-mentions="settingsStore.isAssistantAgentEnabled"
 						@submit="handleSubmit"
 						@content-change="composerHasContent = $event"
 					>
@@ -1249,8 +1246,9 @@ async function handleWorkflowPreviewExampleUse(
 						:is-submitting="isStartingThread"
 						:is-out-of-credits="isOutOfCredits"
 						:is-workflow-builder-available="settingsStore.isWorkflowBuilderAvailable"
-						:mentions-enabled="mentionsEnabled"
+						mentions-enabled
 						:mention-project-id="selectedProject"
+						:inline-mentions="settingsStore.isAssistantAgentEnabled"
 						:accepted-mime-types="composerAcceptedMimeTypes"
 						v-bind="
 							// Experiment cleanup (124_workflow_previews_above_assistant)

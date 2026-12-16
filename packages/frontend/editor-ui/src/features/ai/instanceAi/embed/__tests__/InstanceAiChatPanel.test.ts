@@ -124,7 +124,7 @@ const InstanceAiConversationStub = defineComponent({
 	template: `<div data-test-id="conversation-stub" :data-has-before-send="String(typeof beforeSend === 'function')">
 		<textarea data-test-id="conversation-input" class="ignore-key-press-canvas" />
 		<button data-test-id="conversation-thread-missing" type="button" @click="$emit('thread-missing')" />
-		<slot name="empty" /><slot name="composer-start" /><slot name="composer-controls" />
+		<slot name="empty" /><slot name="composer-header" /><slot name="composer-controls" />
 	</div>`,
 });
 
@@ -1214,7 +1214,6 @@ describe('InstanceAiChatPanel', () => {
 		beforeEach(() => {
 			const settingsStore = mockedStore(useInstanceAiSettingsStore);
 			settingsStore.isAssistantAgentEnabled = true;
-			settingsStore.newThreadsUseAssistantAgent = true;
 			// The current runtime knows only its own threads.
 			store.getThreadMetadata.mockImplementation(
 				(threadId) => store.threads.find(({ id }) => id === threadId)?.metadata,
@@ -1282,8 +1281,8 @@ describe('InstanceAiChatPanel', () => {
 			expect(getAssistantAgentLaunch('thread-2')).toBeUndefined();
 		});
 
-		it('starts a new thread on the current runtime for a user outside the rollout', async () => {
-			mockedStore(useInstanceAiSettingsStore).newThreadsUseAssistantAgent = false;
+		it('starts a legacy thread when the Assistant agent is disabled', async () => {
+			mockedStore(useInstanceAiSettingsStore).isAssistantAgentEnabled = false;
 
 			const wrapper = mountPanel({ subject, launch });
 			await vi.waitFor(() => expect(wrapper.emitted('update:threadId')).toBeTruthy());

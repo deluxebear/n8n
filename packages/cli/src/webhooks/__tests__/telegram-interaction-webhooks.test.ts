@@ -93,6 +93,7 @@ describe('TelegramInteractionWebhooks', () => {
 					: [],
 			},
 		});
+
 	it('responds 404 and does not resume for a non-POST request', async () => {
 		const res = makeRes();
 
