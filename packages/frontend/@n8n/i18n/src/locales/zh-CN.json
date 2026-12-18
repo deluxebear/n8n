@@ -14832,5 +14832,7 @@
 	"settings.context.skills.catalog.categories.agents": "构建智能体",
 	"settings.context.skills.catalog.categories.data": "处理数据",
 	"settings.context.skills.catalog.categories.writing": "撰写和规划内容",
-	"settings.context.skills.catalog.categories.design": "设计界面"
+	"settings.context.skills.catalog.categories.design": "设计界面",
+	"expressionModalInput.redacted.credentialDeleted": "此次执行使用了已不存在的凭据，因此其数据已隐藏",
+	"ndv.redacted.credentialDeleted.description": "此次执行使用了已不存在的凭据，因此其数据已隐藏。"
 }
