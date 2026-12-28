@@ -3,6 +3,9 @@ name: 'Test: Evals Python'
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   workflow-comparison:
     name: Workflow Comparison Python

@@ -269,6 +269,11 @@ export class MemoryOrchestrator {
 		this.requestSize = new RequestSizeTracker(tokenCounter);
 	}
 
+	/** Now on the memory clock, which dates every message and memory entry. */
+	private now(): Date {
+		return this.config.memoryClock?.() ?? new Date();
+	}
+
 	async loadHistoryMessages(
 		persistence: AgentPersistenceOptions,
 		telemetry?: BuiltTelemetry,
@@ -439,7 +444,7 @@ export class MemoryOrchestrator {
 			replaceableTokens: await this.sumTokens(
 				view.messages.filter((m) => !isAfterPoint(m, cursor)),
 			),
-			now: Date.now(),
+			now: this.now().getTime(),
 			lastActivityAt: latestActivityAt(all),
 			cacheTtlMs: this.cacheTtlMs(),
 			modelSwitched: Boolean(state?.lastModelId && modelId) && state?.lastModelId !== modelId,
@@ -650,8 +655,8 @@ export class MemoryOrchestrator {
 		// Seed both timestamps to keep new messages after the trusted cursor.
 		if (observations.length > 0) {
 			list.seedLastCreatedAt(observations[observations.length - 1].createdAt.getTime());
-			if (cursor) list.seedLastCreatedAt(new Date(cursor.lastObservedAt).getTime());
 		}
+		if (cursor) list.seedLastCreatedAt(new Date(cursor.lastObservedAt).getTime());
 		return rendered;
 	}
 
@@ -1174,6 +1179,7 @@ export class MemoryOrchestrator {
 						await runObservationLogObserver({
 							memory,
 							...scope,
+							now: this.now(),
 							observationLogTailLimit: observationalMemory.observationLogTailLimit ?? 0,
 							observe,
 							maxBatchTokens: thresholds?.observerBatch,
@@ -1335,6 +1341,7 @@ export class MemoryOrchestrator {
 				return await runObservationLogReflector({
 					memory,
 					...scope,
+					now: this.now(),
 					reflectorThresholdTokens: thresholds.reflect,
 					reflectorTargetTokens: thresholds.reflectTo,
 					reflect,
@@ -1406,6 +1413,7 @@ export class MemoryOrchestrator {
 			do {
 				result = await runEpisodicMemoryCandidateProcessor({
 					...capture,
+					now: this.now(),
 					executionCounter,
 					telemetry,
 					modelFetch: this.config.modelFetch,

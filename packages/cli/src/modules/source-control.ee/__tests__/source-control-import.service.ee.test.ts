@@ -2,6 +2,7 @@ import type { SourceControlledFile } from '@n8n/api-types';
 import type { Logger, ModuleRegistry } from '@n8n/backend-common';
 import { AppGrantRevocation } from '@n8n/backend-module-apps';
 import { Container } from '@n8n/di';
+import { ConflictError } from '@n8n/errors';
 import type { PolicyCleared, PolicyViolation } from '@n8n/decorators';
 import {
 	type Variables,
@@ -32,7 +33,7 @@ import {
 import { In, QueryFailedError } from '@n8n/typeorm';
 import type { EntityManager } from '@n8n/typeorm';
 import * as fastGlob from 'fast-glob';
-import { type InstanceSettings } from 'n8n-core';
+import { Credentials, type InstanceSettings } from 'n8n-core';
 import type { IWorkflowSettings } from 'n8n-workflow';
 import fsp from 'node:fs/promises';
 import { mockServiceAccount } from '@test/mock-objects';
@@ -60,6 +61,7 @@ import type { RedactionEnforcementService } from '@/modules/redaction/redaction-
 import { raisePolicyToFloor } from '@/modules/redaction/redaction-policy';
 import type { PolicyEnforcementService } from '@/policy/policy-enforcement.service';
 import { PolicyViolationError } from '@/policy/policy-violation.error';
+import { type ProjectService, TeamProjectOverQuotaError } from '@/services/project.service.ee';
 import type { DeprecatedNodesValidationService } from '@/workflows/deprecated-nodes-validation.service';
 import type { WorkflowHistoryService } from '@/workflows/workflow-history/workflow-history.service';
 import type { WorkflowMutationHooksProxy, WorkflowPublishGuardProxy } from '@n8n/backend-services';
@@ -75,6 +77,8 @@ import type { ExportableProject } from '../types/exportable-project';
 import { SourceControlContext } from '../types/source-control-context';
 
 vi.mock('fast-glob');
+
+const NO_TIME_SAVED = { mode: 'fixed', nodeModes: { once: 0, perItem: 0 } };
 
 describe('SourceControlImportService', () => {
 	const workflowRepository = mock<WorkflowRepository>();
@@ -114,6 +118,7 @@ describe('SourceControlImportService', () => {
 	const workflowFinderService = mock<WorkflowFinderService>();
 	const executionPersistence = mock<ExecutionPersistence>();
 	const credentialsService = mock<CredentialsService>();
+	const projectService = mock<ProjectService>();
 	const transactionManager = mock<EntityManager>();
 	const cascadeManager = mock<EntityManager>();
 
@@ -165,6 +170,7 @@ describe('SourceControlImportService', () => {
 		deprecatedNodesValidationService,
 		mock(),
 		moduleRegistry,
+		projectService,
 	);
 
 	const globMock = fastGlob.default as unknown as Mock<(...args: string[]) => Promise<string[]>>;
@@ -174,6 +180,8 @@ describe('SourceControlImportService', () => {
 		vi.clearAllMocks();
 		moduleRegistry.isActive.mockReturnValue(false);
 		sharedWorkflowRepository.syncImportedWorkflowOwner.mockResolvedValue(false);
+		sharedWorkflowRepository.findOwnerProjectsByWorkflowIds.mockResolvedValue(new Map());
+		sharedCredentialsRepository.findOwnerProjectsByCredentialIds.mockResolvedValue(new Map());
 		workflowPublishGuard.assertCanPublish.mockResolvedValue(undefined);
 		// Default: nothing is published, so pull deletions never wait on an unpublish.
 		workflowPublishedVersionRepository.getPublishedVersionId.mockResolvedValue(null);
@@ -409,10 +417,12 @@ describe('SourceControlImportService', () => {
 				{
 					id: mockWorkflowData1.id,
 					name: mockWorkflowFile1,
+					timeSaved: NO_TIME_SAVED,
 				},
 				{
 					id: mockWorkflowData2.id,
 					name: mockWorkflowFile2,
+					timeSaved: NO_TIME_SAVED,
 				},
 			]);
 		});
@@ -597,6 +607,7 @@ describe('SourceControlImportService', () => {
 				{
 					id: 'workflow2',
 					name: mockValidFile,
+					timeSaved: NO_TIME_SAVED,
 				},
 			]);
 		});
@@ -633,7 +644,7 @@ describe('SourceControlImportService', () => {
 				'Failed to save or update workflow history for workflow wf1',
 				expect.any(Object),
 			);
-			expect(result).toEqual([{ id: 'wf2', name: '/mock/wf2.json' }]);
+			expect(result).toEqual([{ id: 'wf2', name: '/mock/wf2.json', timeSaved: NO_TIME_SAVED }]);
 		});
 
 		it('should name a service account by its name in the history authors', async () => {
@@ -1011,8 +1022,21 @@ describe('SourceControlImportService', () => {
 				expect(workflowMutationHooks.afterWorkflowArchived).toHaveBeenCalledWith('workflow1', null);
 			});
 
+			const setupTeamTransfer = () => {
+				projectRepository.findOne.mockResolvedValueOnce(
+					mock<Project>({ id: 'new-team', type: 'team' }),
+				);
+				sharedWorkflowRepository.findOwnerProjectsByWorkflowIds.mockResolvedValueOnce(
+					new Map([['workflow1', mock<Project>({ id: 'old-team', type: 'team' })]]),
+				);
+				return setupPull({
+					existing: {},
+					remote: { owner: { type: 'team', teamId: 'new-team', teamName: 'Team' } },
+				});
+			};
+
 			it('fires the transfer hook after the owner update completes', async () => {
-				const candidates = setupPull({ existing: {} });
+				const candidates = setupTeamTransfer();
 				sharedWorkflowRepository.syncImportedWorkflowOwner.mockImplementationOnce(async () => {
 					expect(workflowMutationHooks.afterWorkflowsTransferred).not.toHaveBeenCalled();
 					return true;
@@ -1022,7 +1046,7 @@ describe('SourceControlImportService', () => {
 
 				expect(sharedWorkflowRepository.syncImportedWorkflowOwner).toHaveBeenCalledWith(
 					'workflow1',
-					'project1',
+					'new-team',
 				);
 				expect(workflowMutationHooks.afterWorkflowsTransferred).toHaveBeenCalledExactlyOnceWith(
 					['workflow1'],
@@ -1032,9 +1056,13 @@ describe('SourceControlImportService', () => {
 
 			it('does not fire the transfer hook when the owner did not change', async () => {
 				const candidates = setupPull({ existing: {} });
+				sharedWorkflowRepository.findOwnerProjectsByWorkflowIds.mockResolvedValueOnce(
+					new Map([['workflow1', mock<Project>({ id: 'personal', type: 'personal' })]]),
+				);
 
 				await service.importWorkflowFromWorkFolder(candidates, mockUserId);
 
+				expect(sharedWorkflowRepository.syncImportedWorkflowOwner).not.toHaveBeenCalled();
 				expect(workflowMutationHooks.afterWorkflowsTransferred).not.toHaveBeenCalled();
 			});
 		});
@@ -1269,6 +1297,7 @@ describe('SourceControlImportService', () => {
 					{
 						id: 'workflow1',
 						name: mockWorkflowFile,
+						timeSaved: NO_TIME_SAVED,
 						publishingError: expect.stringContaining('review is open'),
 						publishingErrorDetails: {
 							reason: 'review_pending',
@@ -1315,6 +1344,7 @@ describe('SourceControlImportService', () => {
 					{
 						id: 'workflow1',
 						name: mockWorkflowFile,
+						timeSaved: NO_TIME_SAVED,
 						publishingError: expect.stringContaining('requested changes'),
 						publishingErrorDetails: {
 							reason: 'changes_requested',
@@ -1511,7 +1541,12 @@ describe('SourceControlImportService', () => {
 					expect.any(Object),
 				);
 				expect(result).toEqual([
-					{ id: 'workflow1', name: mockWorkflowFile, publishingError: 'Activation failed' },
+					{
+						id: 'workflow1',
+						name: mockWorkflowFile,
+						timeSaved: NO_TIME_SAVED,
+						publishingError: 'Activation failed',
+					},
 				]);
 			});
 
@@ -1566,6 +1601,7 @@ describe('SourceControlImportService', () => {
 					{
 						id: 'workflow1',
 						name: mockWorkflowFile,
+						timeSaved: NO_TIME_SAVED,
 						publishingError: 'Failed to unpublish workflow before import',
 					},
 				]);
@@ -1621,6 +1657,7 @@ describe('SourceControlImportService', () => {
 					{
 						id: 'workflow1',
 						name: mockWorkflowFile,
+						timeSaved: NO_TIME_SAVED,
 						publishingError: 'Failed to unpublish workflow before import',
 					},
 				]);
@@ -1703,11 +1740,13 @@ describe('SourceControlImportService', () => {
 					{
 						id: 'wf-parent',
 						name: '/mock/parent.json',
+						timeSaved: NO_TIME_SAVED,
 						publishingError: 'Child workflow is not published',
 					},
 					{
 						id: 'wf-child',
 						name: '/mock/child.json',
+						timeSaved: NO_TIME_SAVED,
 						publishingError: expect.stringContaining('review is open'),
 						publishingErrorDetails: {
 							reason: 'review_pending',
@@ -1954,6 +1993,33 @@ describe('SourceControlImportService', () => {
 					'1',
 				);
 				expect(deprecatedNodesValidationService.validateOnCreate).not.toHaveBeenCalled();
+				expect(workflowRepository.upsertImportedContent).toHaveBeenCalled();
+			});
+
+			it.each(['-abc', 'con', 'a.b'])('rejects a new workflow with the id "%s"', async (id) => {
+				workflowRepository.findByIds.mockResolvedValue([]);
+				fsReadFile.mockResolvedValueOnce(workflowFile(id));
+
+				const candidates = [mock<SourceControlledFile>({ file: '/mock/workflow.json', id })];
+
+				await expect(service.importWorkflowFromWorkFolder(candidates, mockUserId)).rejects.toThrow(
+					`invalid workflow id "${id}"`,
+				);
+				expect(workflowRepository.upsertImportedContent).not.toHaveBeenCalled();
+			});
+
+			it('keeps updating an existing workflow whose id has an old format', async () => {
+				workflowRepository.findByIds.mockResolvedValue([
+					Object.assign(new WorkflowEntity(), { id: 'a.b', nodes: [deprecatedNode] }),
+				]);
+				fsReadFile.mockResolvedValueOnce(workflowFile('a.b'));
+
+				const candidates = [
+					mock<SourceControlledFile>({ file: '/mock/workflow1.json', id: 'a.b' }),
+				];
+
+				await service.importWorkflowFromWorkFolder(candidates, mockUserId);
+
 				expect(workflowRepository.upsertImportedContent).toHaveBeenCalled();
 			});
 		});
@@ -2301,6 +2367,7 @@ describe('SourceControlImportService', () => {
 
 	describe('importCredentialsFromWorkFolder', () => {
 		const mockUserId = 'user-id-123';
+		const pullingUser = Object.assign(new User(), { id: mockUserId, role: GLOBAL_ADMIN_ROLE });
 		const mockPersonalProject = Object.assign(new Project(), {
 			id: 'personal-project-id-123',
 			name: 'Personal Project',
@@ -2349,7 +2416,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2380,7 +2446,17 @@ describe('SourceControlImportService', () => {
 
 			// Verify the credential data was sanitized properly
 			const upsertCall = credentialsRepository.upsert.mock.calls[0][0] as Record<string, unknown>;
-			expect(upsertCall.data).toBeDefined();
+			const saved = new Credentials(
+				{ id: 'cred1', name: 'New Credential' },
+				'oauth2Api',
+				upsertCall.data as string,
+			);
+			await expect(saved.getData()).resolves.toEqual({
+				clientId: '={{ $vars.clientId }}',
+				clientSecret: '',
+				port: 443,
+				ssl: true,
+			});
 		});
 
 		it('should carry resolvable credential fields across environments', async () => {
@@ -2411,7 +2487,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2462,7 +2537,6 @@ describe('SourceControlImportService', () => {
 				)
 				.mockResolvedValueOnce('{"apiKey": super-secret-value}');
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2504,7 +2578,6 @@ describe('SourceControlImportService', () => {
 				}),
 			);
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 
 			const result = await service.importCredentialsFromWorkFolder(candidates, mockUserId);
 
@@ -2545,7 +2618,6 @@ describe('SourceControlImportService', () => {
 					usageScope: 'instance',
 				} as any,
 			]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 
 			const result = await service.importCredentialsFromWorkFolder(candidates, mockUserId);
 
@@ -2587,7 +2659,6 @@ describe('SourceControlImportService', () => {
 					usageScope: 'project',
 				} as any,
 			]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 
 			const result = await service.importCredentialsFromWorkFolder(candidates, mockUserId);
 
@@ -2621,7 +2692,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2684,7 +2754,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(remoteCredentialData));
 			credentialsRepository.find.mockResolvedValue([existingCredential as any]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2743,7 +2812,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockGlobalCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2790,7 +2858,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2849,7 +2916,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockTeamCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2901,7 +2967,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockComplexCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -2967,7 +3032,6 @@ describe('SourceControlImportService', () => {
 				.mockResolvedValueOnce(JSON.stringify(mockCredentialData2));
 
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -3015,11 +3079,7 @@ describe('SourceControlImportService', () => {
 				data: undefined, // No existing data to avoid decryption
 			};
 
-			const existingSharedCredential = {
-				credentialsId: 'shared-cred',
-				projectId: 'old-project-id',
-				role: 'credential:owner' as const,
-			};
+			const localProject = mock<Project>({ id: 'old-project-id', type: 'team' });
 
 			const mockNewTeamProject = Object.assign(new Project(), {
 				id: 'new-team-id',
@@ -3047,13 +3107,17 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockCredentialData));
 			credentialsRepository.find.mockResolvedValue([existingCredential as any]);
-			sharedCredentialsRepository.find.mockResolvedValue([existingSharedCredential as any]);
+			sharedCredentialsRepository.findOwnerProjectsByCredentialIds.mockResolvedValue(
+				new Map([['shared-cred', localProject]]),
+			);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
 				raw: [],
 			});
-			projectRepository.findOne.mockResolvedValue(mockNewTeamProject);
+			projectRepository.findOne.mockResolvedValue(null);
+			userRepository.findOneOrFail.mockResolvedValue(pullingUser);
+			projectService.createTeamProject.mockResolvedValue(mockNewTeamProject);
 
 			// Act
 			const result = await service.importCredentialsFromWorkFolder(candidates, mockUserId);
@@ -3061,6 +3125,85 @@ describe('SourceControlImportService', () => {
 			// Assert
 			expect(result).toHaveLength(1);
 			expect(credentialsRepository.upsert).toHaveBeenCalled();
+			expect(projectService.createTeamProject).toHaveBeenCalledWith(
+				pullingUser,
+				{ name: 'New Team', icon: undefined },
+				{ id: 'new-team-id', description: undefined },
+			);
+			expect(sharedCredentialsRepository.deleteByIds).toHaveBeenCalledWith(
+				['shared-cred'],
+				'old-project-id',
+				transactionManager,
+			);
+		});
+
+		it('should throw the error when the team project cannot be created and does not exist', async () => {
+			const candidates: SourceControlledFile[] = [
+				{
+					file: '/mock/credential_stubs/team-cred.json',
+					id: 'team-cred',
+					name: 'Team Credential',
+					type: 'credential',
+					status: 'created',
+					location: 'remote',
+					conflict: false,
+					updatedAt: '',
+				},
+			];
+			const mockCredentialData = {
+				id: 'team-cred',
+				name: 'Team Credential',
+				type: 'httpBasicAuth',
+				data: {},
+				ownedBy: { type: 'team' as const, teamId: 'new-team-id', teamName: 'New Team' },
+			};
+			const quotaError = new TeamProjectOverQuotaError(1);
+
+			fsReadFile.mockResolvedValue(JSON.stringify(mockCredentialData));
+			credentialsRepository.find.mockResolvedValue([]);
+			projectRepository.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+			userRepository.findOneOrFail.mockResolvedValue(pullingUser);
+			projectService.createTeamProject.mockRejectedValue(quotaError);
+
+			await expect(service.importCredentialsFromWorkFolder(candidates, mockUserId)).rejects.toThrow(
+				quotaError,
+			);
+			expect(credentialsRepository.upsert).not.toHaveBeenCalled();
+		});
+
+		it('should create the team projects of parallel credentials one at a time', async () => {
+			const teams = ['marketing', 'sales'];
+			const candidates = teams.map((team) =>
+				mock<SourceControlledFile>({ id: `${team}-cred`, file: `/${team}.json` }),
+			);
+			fsReadFile.mockImplementation(async (file) => {
+				const team = teams.find((t) => file === `/${t}.json`);
+				return JSON.stringify({
+					id: `${team}-cred`,
+					name: `${team} credential`,
+					type: 'httpBasicAuth',
+					data: {},
+					ownedBy: { type: 'team', teamId: `${team}-id`, teamName: team },
+				});
+			});
+			credentialsRepository.find.mockResolvedValue([]);
+			projectRepository.findOne.mockResolvedValue(null);
+			userRepository.findOneOrFail.mockResolvedValue(pullingUser);
+
+			let creationsInProgress = 0;
+			let maxCreationsInProgress = 0;
+			projectService.createTeamProject.mockImplementation(async (_user, data, overrides) => {
+				creationsInProgress++;
+				maxCreationsInProgress = Math.max(maxCreationsInProgress, creationsInProgress);
+				for (let i = 0; i < 20; i++) await Promise.resolve();
+				creationsInProgress--;
+				return Object.assign(new Project(), { id: overrides?.id, name: data.name, type: 'team' });
+			});
+
+			await service.importCredentialsFromWorkFolder(candidates, mockUserId);
+
+			expect(maxCreationsInProgress).toBe(1);
+			expect(projectService.createTeamProject).toHaveBeenCalledTimes(2);
 		});
 
 		it('should sanitize credential data and exclude oauthTokenData', async () => {
@@ -3096,7 +3239,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockOAuthCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -3143,7 +3285,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -3197,7 +3338,6 @@ describe('SourceControlImportService', () => {
 
 			fsReadFile.mockResolvedValue(JSON.stringify(mockNestedCredentialData));
 			credentialsRepository.find.mockResolvedValue([]);
-			sharedCredentialsRepository.find.mockResolvedValue([]);
 			credentialsRepository.upsert.mockResolvedValue({
 				identifiers: [],
 				generatedMaps: [],
@@ -3228,7 +3368,6 @@ describe('SourceControlImportService', () => {
 			beforeEach(() => {
 				fsReadFile.mockResolvedValueOnce(JSON.stringify(mockCredentialData));
 				credentialsRepository.find.mockResolvedValue([]);
-				sharedCredentialsRepository.find.mockResolvedValue([]);
 			});
 
 			it('enforces content-import policy for the imported credential, against the resolved target project', async () => {
@@ -4089,6 +4228,17 @@ describe('SourceControlImportService', () => {
 
 	describe('projects', () => {
 		const mockPullingUserId = 'pulling-user-id';
+		const pullingUser = Object.assign(new User(), {
+			id: mockPullingUserId,
+			role: GLOBAL_ADMIN_ROLE,
+		});
+
+		beforeEach(() => {
+			userRepository.findOneOrFail.mockResolvedValue(pullingUser);
+			projectService.createTeamProject.mockImplementation(async (_user, data, overrides) =>
+				Object.assign(new Project(), { id: overrides?.id, name: data.name, type: 'team' }),
+			);
+		});
 
 		describe('importTeamProjectsFromWorkFolder', () => {
 			it('should import team projects from work folder', async () => {
@@ -4098,7 +4248,7 @@ describe('SourceControlImportService', () => {
 				const mockProjectData1 = {
 					id: 'project1',
 					name: 'Team Project 1',
-					icon: 'icon1.png',
+					icon: { type: 'emoji', value: '🚀' },
 					description: 'First team project',
 					type: 'team',
 					owner: {
@@ -4109,7 +4259,7 @@ describe('SourceControlImportService', () => {
 				const mockProjectData2 = {
 					id: 'project2',
 					name: 'Team Project 2',
-					icon: 'icon2.png',
+					icon: null,
 					description: 'Second team project',
 					type: 'team',
 					owner: {
@@ -4139,26 +4289,17 @@ describe('SourceControlImportService', () => {
 				// Assert
 				expect(fsReadFile).toHaveBeenCalledWith(mockProjectFile1, { encoding: 'utf8' });
 				expect(fsReadFile).toHaveBeenCalledWith(mockProjectFile2, { encoding: 'utf8' });
-				expect(projectRepository.upsert).toHaveBeenCalledWith(
-					expect.objectContaining({
-						id: mockProjectData1.id,
-						name: mockProjectData1.name,
-						icon: mockProjectData1.icon,
-						description: mockProjectData1.description,
-						type: mockProjectData1.type,
-					}),
-					['id'],
+				expect(projectService.createTeamProject).toHaveBeenCalledWith(
+					pullingUser,
+					{ name: mockProjectData1.name, icon: mockProjectData1.icon },
+					{ id: mockProjectData1.id, description: mockProjectData1.description },
 				);
-				expect(projectRepository.upsert).toHaveBeenCalledWith(
-					expect.objectContaining({
-						id: mockProjectData2.id,
-						name: mockProjectData2.name,
-						icon: mockProjectData2.icon,
-						description: mockProjectData2.description,
-						type: mockProjectData2.type,
-					}),
-					['id'],
+				expect(projectService.createTeamProject).toHaveBeenCalledWith(
+					pullingUser,
+					{ name: mockProjectData2.name, icon: undefined },
+					{ id: mockProjectData2.id, description: mockProjectData2.description },
 				);
+				expect(projectRepository.upsert).not.toHaveBeenCalled();
 				expect(variablesRepository.upsert).toHaveBeenCalledWith(
 					expect.objectContaining({
 						id: 'var1',
@@ -4168,16 +4309,7 @@ describe('SourceControlImportService', () => {
 					['id'],
 				);
 
-				expect(projectRelationRepository.save).toHaveBeenCalledWith({
-					projectId: mockProjectData1.id,
-					userId: mockPullingUserId,
-					role: { slug: 'project:admin' },
-				});
-				expect(projectRelationRepository.save).toHaveBeenCalledWith({
-					projectId: mockProjectData2.id,
-					userId: mockPullingUserId,
-					role: { slug: 'project:admin' },
-				});
+				expect(projectRelationRepository.save).not.toHaveBeenCalled();
 
 				expect(result).toEqual([
 					{
@@ -4337,7 +4469,7 @@ describe('SourceControlImportService', () => {
 				variableService.getAllCached.mockResolvedValue([]);
 				// Project already exists
 				projectRepository.findOne.mockResolvedValue(
-					Object.assign(new Project(), { id: mockProjectData.id }),
+					Object.assign(new Project(), { id: mockProjectData.id, type: 'team' }),
 				);
 				// Project already has an admin
 				projectRelationRepository.findOne.mockResolvedValue(
@@ -4352,6 +4484,17 @@ describe('SourceControlImportService', () => {
 
 				// Assert - project relation should NOT be created for existing projects with admin
 				expect(projectRelationRepository.save).not.toHaveBeenCalled();
+				expect(projectService.createTeamProject).not.toHaveBeenCalled();
+				expect(projectRepository.upsert).toHaveBeenCalledWith(
+					{
+						id: mockProjectData.id,
+						name: mockProjectData.name,
+						icon: mockProjectData.icon,
+						description: mockProjectData.description,
+						type: 'team',
+					},
+					['id'],
+				);
 			});
 
 			it('should assign pulling user as project admin for existing projects without an admin', async () => {
@@ -4375,7 +4518,7 @@ describe('SourceControlImportService', () => {
 				fsReadFile.mockResolvedValueOnce(JSON.stringify(mockProjectData));
 				variableService.getAllCached.mockResolvedValue([]);
 				projectRepository.findOne.mockResolvedValue(
-					Object.assign(new Project(), { id: mockProjectData.id }),
+					Object.assign(new Project(), { id: mockProjectData.id, type: 'team' }),
 				);
 				// Project has no admin
 				projectRelationRepository.findOne.mockResolvedValue(null);
@@ -4457,16 +4600,11 @@ describe('SourceControlImportService', () => {
 				expect(fsReadFile).toHaveBeenCalledWith(mockNonTeamProjectFile, { encoding: 'utf8' });
 				expect(fsReadFile).toHaveBeenCalledWith(mockInconsistentOwnerFile, { encoding: 'utf8' });
 
-				expect(projectRepository.upsert).toHaveBeenCalledTimes(1);
-				expect(projectRepository.upsert).toHaveBeenCalledWith(
-					expect.objectContaining({
-						id: mockTeamProjectData.id,
-						name: mockTeamProjectData.name,
-						icon: mockTeamProjectData.icon,
-						description: mockTeamProjectData.description,
-						type: mockTeamProjectData.type,
-					}),
-					['id'],
+				expect(projectService.createTeamProject).toHaveBeenCalledTimes(1);
+				expect(projectService.createTeamProject).toHaveBeenCalledWith(
+					pullingUser,
+					{ name: mockTeamProjectData.name, icon: mockTeamProjectData.icon },
+					{ id: mockTeamProjectData.id, description: mockTeamProjectData.description },
 				);
 
 				expect(result).toEqual([
@@ -4952,6 +5090,21 @@ describe('SourceControlImportService', () => {
 			).resolves.toBe('team1');
 		});
 
+		it('keeps the existing personal project when Git names another person', async () => {
+			personRepository.findByEmail.mockResolvedValue(mock<Person>({ id: 'other' }));
+			projectRepository.getPersonalProjectForUserOrFail.mockResolvedValue(
+				mock<Project>({ id: 'other-project' }),
+			);
+
+			await expect(
+				service.resolveRemoteDataTableProjectId(
+					{ type: 'personal', personalEmail: 'other@example.com' },
+					'puller',
+					{ type: 'personal', projectId: 'original', projectName: 'Original' },
+				),
+			).resolves.toBe('original');
+		});
+
 		it('resolves a known personal owner to their personal project', async () => {
 			personRepository.findByEmail.mockResolvedValue(mock<Person>({ id: 'user1' }));
 			projectRepository.getPersonalProjectForUserOrFail.mockResolvedValue({ id: 'pp1' } as any);
@@ -5326,7 +5479,10 @@ describe('SourceControlImportService', () => {
 				});
 			});
 
-			it('should import new data table', async () => {
+			it.each([
+				{ scenario: 'team exists', teamExists: true },
+				{ scenario: 'team absent', teamExists: false },
+			])('should import new data table when the $scenario', async ({ teamExists }) => {
 				// Arrange
 				const mockDataTable = {
 					id: 'dt1',
@@ -5340,17 +5496,29 @@ describe('SourceControlImportService', () => {
 					createdAt: '2024-01-01T00:00:00.000Z',
 					updatedAt: '2024-01-02T00:00:00.000Z',
 				};
+				const teamProject = Object.assign(new Project(), { id: 'project1', type: 'team' });
 
 				fsReadFile.mockResolvedValue(JSON.stringify(mockDataTable) as any);
 				dataTableRepository.findOne.mockResolvedValue(null);
 				dataTableColumnRepository.find.mockResolvedValue([]);
 				dataTableColumnRepository.save.mockResolvedValue({ id: 'col1' } as any);
-				projectRepository.findOne.mockResolvedValue({ id: 'project1', type: 'team' } as any);
+				projectRepository.findOne.mockResolvedValue(teamExists ? teamProject : null);
+				userRepository.findOneOrFail.mockResolvedValue(mockUser);
+				projectService.createTeamProject.mockResolvedValue(teamProject);
 
 				// Act
 				await service.importDataTablesFromWorkFolder([mockCandidate], mockUser.id);
 
 				// Assert
+				if (teamExists) {
+					expect(projectService.createTeamProject).not.toHaveBeenCalled();
+				} else {
+					expect(projectService.createTeamProject).toHaveBeenCalledWith(
+						mockUser,
+						{ name: 'Team Project 1', icon: undefined },
+						{ id: 'project1', description: undefined },
+					);
+				}
 				expect(dataTableRepository.upsert).toHaveBeenCalledWith(
 					{
 						id: 'dt1',
@@ -5365,6 +5533,39 @@ describe('SourceControlImportService', () => {
 					'dt1',
 					expect.any(Array),
 					expect.anything(),
+				);
+			});
+
+			it('should use the existing team project when the team project cannot be created', async () => {
+				const mockDataTable = {
+					id: 'dt1',
+					name: 'Test Table',
+					ownedBy: { type: 'team', teamId: 'project1', teamName: 'Team Project 1' },
+					columns: [],
+					createdAt: '2024-01-01T00:00:00.000Z',
+					updatedAt: '2024-01-02T00:00:00.000Z',
+				};
+				const existingTeamProject = Object.assign(new Project(), {
+					id: 'project1',
+					type: 'team',
+				});
+
+				fsReadFile.mockResolvedValue(JSON.stringify(mockDataTable) as any);
+				dataTableRepository.findOne.mockResolvedValue(null);
+				dataTableColumnRepository.find.mockResolvedValue([]);
+				projectRepository.findOne
+					.mockResolvedValueOnce(null)
+					.mockResolvedValueOnce(existingTeamProject);
+				userRepository.findOneOrFail.mockResolvedValue(mockUser);
+				projectService.createTeamProject.mockRejectedValue(
+					new ConflictError('Project already exists'),
+				);
+
+				await service.importDataTablesFromWorkFolder([mockCandidate], mockUser.id);
+
+				expect(dataTableRepository.upsert).toHaveBeenCalledWith(
+					expect.objectContaining({ id: 'dt1', projectId: 'project1' }),
+					['id'],
 				);
 			});
 
@@ -5402,6 +5603,40 @@ describe('SourceControlImportService', () => {
 						createdAt: '2024-01-01T00:00:00.000Z',
 						updatedAt: '2024-01-02T00:00:00.000Z',
 					},
+					['id'],
+				);
+			});
+
+			it('should give an existing team data table to the pulling user when Git names a personal owner', async () => {
+				// Arrange
+				const mockDataTable = {
+					id: 'dt1',
+					name: 'Test Table',
+					ownedBy: {
+						type: 'personal',
+						projectId: 'other-personal-project',
+						projectName: 'Other User',
+						personalEmail: 'other@example.com',
+					},
+					columns: [],
+					createdAt: '2024-01-01T00:00:00.000Z',
+					updatedAt: '2024-01-02T00:00:00.000Z',
+				};
+
+				fsReadFile.mockResolvedValue(JSON.stringify(mockDataTable) as any);
+				dataTableRepository.findOne.mockResolvedValue({
+					id: 'dt1',
+					projectId: 'project1',
+					project: { id: 'project1', type: 'team' },
+				} as any);
+				dataTableColumnRepository.find.mockResolvedValue([]);
+
+				// Act
+				await service.importDataTablesFromWorkFolder([mockCandidate], mockUser.id);
+
+				// Assert
+				expect(dataTableRepository.upsert).toHaveBeenCalledWith(
+					expect.objectContaining({ id: 'dt1', projectId: 'personal-project-1' }),
 					['id'],
 				);
 			});

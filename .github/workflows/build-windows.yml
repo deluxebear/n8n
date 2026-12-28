@@ -19,6 +19,9 @@ on:
       QBOT_SLACK_TOKEN:
         required: false
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest

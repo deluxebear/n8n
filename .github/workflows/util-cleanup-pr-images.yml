@@ -3,6 +3,8 @@ name: 'Util: Cleanup CI Docker Images'
 on:
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   cleanup:
     name: 'Delete stale CI images'

@@ -3,6 +3,9 @@ name: 'CI: Python'
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     name: Checks

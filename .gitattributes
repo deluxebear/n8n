@@ -11,3 +11,8 @@ packages/frontend/editor-ui/src/features/ai/instanceAi/__tests__/__snapshots__/A
 
 # Patch context lines can start with a space followed by a tab.
 patches/reka-ui@2.5.0.patch whitespace=-blank-at-eol,-space-before-tab
+packages/nodes-base/nodes/N8n/v2/generated/** linguist-generated
+
+# These upstream patches retain blank context lines.
+patches/@mapbox__node-pre-gyp@2.0.3.patch whitespace=-blank-at-eol
+patches/sqlite3@5.1.7.patch whitespace=-blank-at-eol

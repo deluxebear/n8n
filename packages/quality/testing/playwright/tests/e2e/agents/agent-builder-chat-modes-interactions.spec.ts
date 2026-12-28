@@ -1,11 +1,9 @@
 import type { InstanceAiRichMessagesResponse } from '@n8n/api-types';
-import { nanoid } from 'nanoid';
 import { randomUUID } from 'node:crypto';
 
 import { setContextModuleSettings } from '../../../config/intercepts';
 import { expect, test } from '../../../fixtures/base';
 import {
-	AGENT_BUILDER_CHAT_MODES_STORAGE,
 	INSTANCE_AI_CHAT_MODES_SETTINGS,
 	createRunnableAgent,
 } from './agent-builder-chat-modes-helpers';
@@ -17,12 +15,6 @@ test.use({
 			TEST_ISOLATION: 'agent-builder-chat-modes-interactions',
 		},
 	},
-});
-
-test.beforeEach(async ({ setupRequirements }) => {
-	await setupRequirements({
-		storage: AGENT_BUILDER_CHAT_MODES_STORAGE,
-	});
 });
 
 test.describe(
@@ -41,7 +33,6 @@ test.describe(
 			const composer = builder.getComposer('build');
 			await builder.goto(project.id, agent.id);
 			await expect(composer).toBeVisible();
-			await builder.setExperiment('outside', 'control', 'control');
 			await builder.openAssistantIfClosed();
 			const response = Promise.withResolvers<undefined>();
 			await n8n.page.route('**/rest/instance-ai/chat/*', async (route) => {
@@ -134,11 +125,10 @@ test.describe(
 				const url = n8n.page.url();
 				documentRequests = 0;
 				await builder.getPreviewLink(label).click();
-				await expect(builder.getModeButton('test')).toHaveAttribute('aria-pressed', 'true');
 				await expect(builder.getComposer('test')).toBeVisible();
 				await expect(n8n.page).toHaveURL(url);
 				expect(documentRequests).toBe(0);
-				await builder.getModeButton('build').click();
+				await builder.getCloseChatButton('test').click();
 				await expect(composer).toHaveValue('Keep my Build draft');
 			}
 		});
@@ -218,7 +208,7 @@ test.describe(
 			const composer = builder.getComposer('build');
 			await builder.goto(project.id, agent.id);
 			await composer.fill('Keep my Build draft');
-			await builder.getModeButton('test').click();
+			await builder.getHeaderTestButton().click();
 			await expect(builder.getPreviewLink('Open Build')).toBeVisible();
 			let documentRequests = 0;
 			let assistantRequests = 0;
@@ -230,13 +220,11 @@ test.describe(
 			});
 			await builder.getPreviewLink('Open Build').click();
 			await expect(composer).toHaveValue('Keep my Build draft');
-			await builder.getModeButton('test').click();
+			await builder.getHeaderTestButton().click();
 			await builder.getPreviewLink('Edit with Assistant').click();
-			await expect(builder.getModeButton('test')).toHaveAttribute('aria-pressed', 'true');
-			await builder.getModeButton('build').click();
+			await expect(builder.getComposer('test')).toBeVisible();
 			await expect(composer).toHaveValue('Keep my Build draft');
 			await composer.fill('');
-			await builder.getModeButton('test').click();
 			await builder.getPreviewLink('Edit with Assistant').click();
 			await expect(composer).toBeVisible();
 			await expect(composer).toHaveValue(new RegExp(request));
@@ -244,7 +232,7 @@ test.describe(
 			expect(assistantRequests).toBe(0);
 		});
 
-		test('preserves both drafts and fits desktop and mobile layouts', async ({ n8n, api }) => {
+		test('preserves drafts and fits desktop and mobile layouts', async ({ n8n, api }) => {
 			// This checks layout and draft routing. It does not send model requests.
 			setContextModuleSettings(n8n.page.context(), INSTANCE_AI_CHAT_MODES_SETTINGS);
 			const { project, agent } = await createRunnableAgent(api);
@@ -253,7 +241,6 @@ test.describe(
 			await n8n.sideBar.expand();
 			await n8n.agentBuilder.goto(project.id, agent.id);
 			const builder = n8n.agentBuilder;
-			await expect(builder.getModeButton('build')).toHaveAttribute('aria-pressed', 'true');
 			await expect(builder.getComposer('build')).toBeVisible();
 			await expect(builder.getOpenFullAssistantButton()).toBeHidden();
 			await expect

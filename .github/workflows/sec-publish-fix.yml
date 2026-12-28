@@ -3,6 +3,8 @@ name: 'Security: Publish fix'
 on:
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   sync-security-fix:
     if: |

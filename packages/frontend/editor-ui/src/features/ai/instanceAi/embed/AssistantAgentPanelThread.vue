@@ -87,8 +87,10 @@ const props = withDefaults(
 		visible?: boolean;
 		composerHeight?: string;
 		beforeSend?: () => Promise<void>;
+		/** Centers the empty state and the composer until the new thread gets its first message. */
+		centerEmptyState?: boolean;
 	}>(),
-	{ visible: true },
+	{ visible: true, centerEmptyState: false },
 );
 
 const emit = defineEmits<{
@@ -161,7 +163,16 @@ function dismissHandoff(): void {
 function onMessageAccepted({ clientContext }: { clientContext?: Record<string, unknown> }): void {
 	starterReferences = [];
 	// A newer hand-off that arrived during the send stays for the next message.
-	if (handoffContext.value && clientContext?.context === handoffContext.value) clearHandoff();
+	if (handoffContext.value && clientContext?.context === handoffContext.value) {
+		clearHandoff();
+	} else if (!handoffContext.value) {
+		clearPendingComposerDraft(props.threadId);
+	}
+}
+
+function onDraftCleared(): void {
+	messageTelemetry.setPrefill(null);
+	clearPendingComposerDraft(props.threadId);
 }
 
 /** Like the current runtime, the composer shows a pending agent preview hand-off as a chip. */
@@ -318,6 +329,8 @@ defineExpose({
 		mode="inline"
 		:continue-session-id="props.threadId"
 		:new-session="isNewSession"
+		:center-empty-state="props.centerEmptyState"
+		:animate-composer-move="props.centerEmptyState"
 		:agent-config="agentConfig"
 		empty-state-icon="n8n-assistant"
 		:accepted-mime-types="ASSISTANT_AGENT_ACCEPTED_MIME_TYPES"
@@ -340,7 +353,7 @@ defineExpose({
 		@session-created="onSessionCreated"
 		@message-sending="onMessageSending"
 		@stream-event="turnTelemetry.handleStreamEvent"
-		@draft-cleared="messageTelemetry.setPrefill(null)"
+		@draft-cleared="onDraftCleared"
 		@message-accepted="onMessageAccepted"
 		@update:streaming="onStreamingChange"
 	>

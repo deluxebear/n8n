@@ -3,6 +3,8 @@ name: 'Util: Cleanup abandoned release branches'
 on:
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   delete-release-branch:
     # Only if PR was closed without merge

@@ -51,7 +51,9 @@ const putProjectExecutionLimitSchema = z.discriminatedUnion('source', [
 			}),
 		})
 		.strict()
-		.openapi({ description: 'Limits for this project only.' }),
+		.openapi('PutProjectExecutionLimitFromProject', {
+			description: 'Limits for this project only.',
+		}),
 	z
 		.object({
 			source: z.literal('policy'),
@@ -61,7 +63,7 @@ const putProjectExecutionLimitSchema = z.discriminatedUnion('source', [
 			}),
 		})
 		.strict()
-		.openapi({ description: 'A named policy.' }),
+		.openapi('PutProjectExecutionLimitFromPolicy', { description: 'A named policy.' }),
 ]);
 
 /** `source: project` sets limits for this project only, `source: policy` gives it a named policy. */
@@ -85,6 +87,21 @@ export type ResolvedProjectLimit = {
 	policy: { id: string; name: string | null };
 };
 
+/** Where a project limit comes from. Only a named policy has an ID and a name. */
+export type ProjectLimitSource =
+	| { source: 'policy'; policyId: string; policyName: string }
+	| { source: 'project'; policyId: null; policyName: null };
+
+/** A policy with no name holds the own limits of the project. */
+export function toProjectLimitSource({
+	id,
+	name,
+}: ResolvedProjectLimit['policy']): ProjectLimitSource {
+	return name === null
+		? { source: 'project', policyId: null, policyName: null }
+		: { source: 'policy', policyId: id, policyName: name };
+}
+
 /** `null` means the project has no limit. */
 export function toProjectExecutionLimit(
 	limit: ResolvedProjectLimit | null,
@@ -100,13 +117,6 @@ export function toProjectExecutionLimit(
 	}
 
 	const { policy, periodUnit, maxExecutions } = limit;
-	const isNamed = policy.name !== null;
 
-	return {
-		source: isNamed ? 'policy' : 'project',
-		policyId: isNamed ? policy.id : null,
-		policyName: policy.name,
-		periodUnit,
-		maxExecutions,
-	};
+	return { ...toProjectLimitSource(policy), periodUnit, maxExecutions };
 }

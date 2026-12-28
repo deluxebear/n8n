@@ -2,12 +2,13 @@
 import { useDocumentTitle } from '@n8n/composables/useDocumentTitle';
 import { useToast } from '@n8n/composables/useToast';
 import {
-	N8nActionToggle,
+	N8nActionDropdown,
 	N8nBadge,
 	N8nCallout,
 	N8nSegmentControl,
 	N8nSettingsLayout,
 	N8nSettingsPageHeader,
+	type ActionDropdownItem,
 } from '@n8n/design-system';
 import { useMessage } from '@n8n/design-system/legacy';
 import { useI18n } from '@n8n/i18n';
@@ -46,9 +47,7 @@ const message = useMessage();
 const rootStore = useRootStore();
 const { manageableKinds, entryRouteName, canManageProjectPolicies } = usePolicyAdminAccess();
 // The page redirects when this is false, so it renders nothing in the meantime.
-const canOpen = computed(
-	() => entryRouteName.value === POLICIES_LANDING_VIEW && canManageProjectPolicies.value,
-);
+const canOpen = computed(() => canManageProjectPolicies.value);
 const { projects, load } = useProjectPolicies();
 const store = useProjectPolicyStore();
 const { load: loadPolicy } = usePolicyAccess(store, POLICY_KINDS);
@@ -81,13 +80,13 @@ const title = computed(() =>
 		: '',
 );
 
-const pageActions = computed(() => {
+const pageActions = computed<Array<ActionDropdownItem<'delete'>>>(() => {
 	const hasPolicy = project.value?.hasPolicy === true;
 	return [
 		{
 			label: i18n.baseText('typeAvailabilityPolicies.projectPolicy.delete.action'),
-			value: 'delete' as const,
-			destructive: true,
+			id: 'delete',
+			variant: 'destructive',
 			disabled: !hasPolicy || !policies.value || deleting.value,
 			tooltip: hasPolicy
 				? undefined
@@ -118,6 +117,7 @@ const { activeTab, details, openDetails, closeDetails, onDialogCloseAutoFocus } 
 	useTypeAccessDetails({
 		typeAccess: store.typeAccess,
 		returnFocus: (name) => tab.value?.returnFocus(name),
+		telemetryScope: () => ({ scope: 'project', project_id: projectId.value }),
 	});
 
 async function loadPolicies() {
@@ -280,13 +280,14 @@ onMounted(() => {
 				>
 					{{ i18n.baseText('typeAvailabilityPolicies.projectPolicy.followsInstance') }}
 				</N8nBadge>
-				<N8nActionToggle
-					:class="$style.pageMenu"
-					:actions="pageActions"
-					:aria-label="i18n.baseText('typeAvailabilityPolicies.projectPolicy.menu')"
-					data-test-id="project-policy-menu"
-					@action="onDeletePolicy"
-				/>
+				<span :class="$style.pageMenu" data-test-id="project-policy-menu">
+					<N8nActionDropdown
+						:items="pageActions"
+						:aria-label="i18n.baseText('typeAvailabilityPolicies.projectPolicy.menu')"
+						placement="bottom-end"
+						@select="onDeletePolicy"
+					/>
+				</span>
 			</template>
 		</N8nSettingsPageHeader>
 		<N8nCallout
@@ -339,10 +340,6 @@ onMounted(() => {
 
 .layout.layout {
 	@include settings-subpage.full-width;
-}
-
-.layout {
-	@include settings-subpage.layout;
 }
 
 .pageMenu {

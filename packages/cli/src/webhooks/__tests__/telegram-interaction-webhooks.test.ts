@@ -270,6 +270,43 @@ describe('TelegramInteractionWebhooks', () => {
 		expect(getWebhookExecutionData).not.toHaveBeenCalled();
 	});
 
+	it.each(['n8n-nodes-base.telegramTool', 'n8n-nodes-base.telegramHitlTool'])(
+		'routes a %s node into the shared resume',
+		async (nodeType) => {
+			const reference = buildHitlCallbackReference('1', WAIT_ID, 'a', TEST_HMAC_SECRET);
+			executionPersistence.findSingleExecution.mockResolvedValue(
+				executionAtNode('node-1', {}, { type: nodeType }),
+			);
+
+			await svc.executeWebhook(makeReq(reference), makeRes());
+
+			expect(getWebhookExecutionData).toHaveBeenCalledWith(
+				expect.objectContaining({
+					executionId: '1',
+					suffix: 'node-1',
+					lastNodeExecuted: 'Telegram',
+				}),
+			);
+		},
+	);
+
+	it.each(['n8n-nodes-base.slackTool', 'n8n-nodes-base.slackHitlTool'])(
+		'responds 404 and does not resume when the resumed node is %s',
+		async (nodeType) => {
+			const reference = buildHitlCallbackReference('1', WAIT_ID, 'a', TEST_HMAC_SECRET);
+			const res = makeRes();
+			executionPersistence.findSingleExecution.mockResolvedValue(
+				executionAtNode('node-1', {}, { name: 'Slack', type: nodeType }),
+			);
+
+			const result = await svc.executeWebhook(makeReq(reference), res);
+
+			expect(res.status).toHaveBeenCalledWith(404);
+			expect(result).toEqual({ noWebhookResponse: true });
+			expect(getWebhookExecutionData).not.toHaveBeenCalled();
+		},
+	);
+
 	describe('on engine v2', () => {
 		const EXECUTION_ID = '01a038ae-0000-7000-8000-000000000001';
 		const STEP_ID = '01a038ae-c4a8-7799-8a3e-e3c2ca055cfb';
@@ -380,6 +417,29 @@ describe('TelegramInteractionWebhooks', () => {
 
 		it('answers 404 when the waiting node is not a Telegram node', async () => {
 			executionReader.fromSnapshot.mockResolvedValue(resumeExecution('n8n-nodes-base.slack'));
+			const res = makeRes();
+
+			await svc.executeWebhook(makeReq(reference), res);
+
+			expect(res.status).toHaveBeenCalledWith(404);
+			expect(getWebhookExecutionData).not.toHaveBeenCalled();
+		});
+
+		it.each(['n8n-nodes-base.telegramTool', 'n8n-nodes-base.telegramHitlTool'])(
+			'resumes a %s node',
+			async (type) => {
+				executionReader.fromSnapshot.mockResolvedValue(resumeExecution(type));
+
+				await svc.executeWebhook(makeReq(reference), makeRes());
+
+				expect(getWebhookExecutionData).toHaveBeenCalledWith(
+					expect.objectContaining({ suffix: 'node-1', lastNodeExecuted: 'Telegram' }),
+				);
+			},
+		);
+
+		it('answers 404 when the waiting node is another platform tool', async () => {
+			executionReader.fromSnapshot.mockResolvedValue(resumeExecution('n8n-nodes-base.slackTool'));
 			const res = makeRes();
 
 			await svc.executeWebhook(makeReq(reference), res);

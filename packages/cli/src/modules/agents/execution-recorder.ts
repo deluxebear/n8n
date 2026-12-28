@@ -3,6 +3,7 @@ import {
 	applyForwardedChildChunk,
 	emptyChildTrace,
 	settleChildTrace,
+	unwrapToolCatalogCall,
 	WORKFLOW_WAIT_SUSPEND_TYPE,
 	type PersistedChildTrace,
 	type AgentBackgroundJobSignal,
@@ -11,6 +12,8 @@ import {
 import { isRecord } from '@n8n/utils/is-record';
 import { isSensitiveKey } from '@n8n/utils/redaction/sensitive-key';
 import { scrubSecretsInText } from '@n8n/utils/scrub-secrets';
+import escapeRegExp from 'lodash/escapeRegExp';
+import { isDeepStrictEqual } from 'node:util';
 import {
 	extractFromAICalls,
 	isBlankFromAINumberDefault,
@@ -206,17 +209,71 @@ function sanitizeExecutionLogRecord(value: unknown): Record<string, unknown> | u
 }
 
 export function buildApprovalArgs(input: unknown, entry?: ToolRegistryEntry): unknown {
-	const sanitizedInput = sanitizeExecutionLogValue(input);
+	const formattedInput = sanitizeExecutionLogValue(input);
 	if (!entry?.nodeParameters || Object.keys(entry.nodeParameters).length === 0) {
-		return sanitizedInput;
+		return formattedInput;
 	}
 
+	const parameters = sanitizeExecutionLogValue(
+		resolveTemplatesInValue(entry.nodeParameters, isRecord(formattedInput) ? formattedInput : {}),
+	);
 	return {
-		parameters: sanitizeExecutionLogRecord(
-			resolveTemplatesInValue(entry.nodeParameters, isRecord(sanitizedInput) ? sanitizedInput : {}),
-		),
-		...(isRecord(input) && Object.keys(input).length === 0 ? {} : { input: sanitizedInput }),
+		parameters: isRecord(parameters) ? parameters : undefined,
+		...(isRecord(input) && Object.keys(input).length === 0 ? {} : { input: formattedInput }),
 	};
+}
+
+function normalizeSummaryText(text: string): string {
+	return text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function summaryCouldExposeNodeParameter(
+	value: unknown,
+	input: Record<string, unknown>,
+	summary: string,
+	masked = false,
+): boolean {
+	if (Array.isArray(value)) {
+		return value.some((item) => summaryCouldExposeNodeParameter(item, input, summary, masked));
+	}
+	if (isRecord(value)) {
+		return Object.entries(value).some(([key, item]) =>
+			summaryCouldExposeNodeParameter(item, input, summary, masked || isSensitiveKey(key)),
+		);
+	}
+	if (typeof value !== 'string' && typeof value !== 'number') return false;
+
+	if (typeof value === 'string') {
+		const isTemplate = value.includes('$fromAI') || (value.startsWith('=') && value.includes('{{'));
+		// The display resolver does not support all expressions in masked parameters.
+		if (masked && isTemplate) return true;
+		const resolved = isTemplate ? resolveTemplatesInString(value, input) : value;
+		if (!isDeepStrictEqual(resolved, sanitizeExecutionLogValue(resolved))) return true;
+	}
+
+	// A fixed value does not hide the summary unless the summary repeats it.
+	if (!masked) return false;
+	const text = normalizeSummaryText(String(value));
+	if (!text) return false;
+	return text.length > 3
+		? summary.includes(text)
+		: new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(text)}(?![\\p{L}\\p{N}_])`, 'u').test(summary);
+}
+
+export function approvalSummaryNeedsRedaction(
+	input: unknown,
+	summary: string,
+	entry?: ToolRegistryEntry,
+): boolean {
+	return (
+		!isDeepStrictEqual(input, sanitizeExecutionLogValue(input)) ||
+		(entry?.nodeParameters !== undefined &&
+			summaryCouldExposeNodeParameter(
+				entry.nodeParameters,
+				isRecord(input) ? input : {},
+				normalizeSummaryText(summary),
+			))
+	);
 }
 
 export interface RecordedUsage {
@@ -712,15 +769,18 @@ export class ExecutionRecorder {
 		this.flushReasoningBuffer();
 		this.flushTextBuffer();
 
-		const recordedInput = sanitizeExecutionLogValue(input);
+		const { toolName: effectiveName, args: effectiveInput } = unwrapToolCatalogCall(name, input);
+		const recordedInput = sanitizeExecutionLogValue(effectiveInput);
 
-		const entry = this.registry.get(name);
+		const entry = this.registry.get(effectiveName);
 		// Resolve both `$fromAI(...)` placeholders and simple `={{ $json.x }}`
 		// references in nodeParameters using the LLM's args, so the timeline
 		// shows the values the node would have run with (e.g. the actual
 		// prompt text) rather than raw template strings.
 		const llmArgs =
-			input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+			effectiveInput !== null && typeof effectiveInput === 'object'
+				? (effectiveInput as Record<string, unknown>)
+				: {};
 		const resolvedNodeParameters =
 			entry?.nodeParameters !== undefined
 				? sanitizeExecutionLogRecord(resolveTemplatesInValue(entry.nodeParameters, llmArgs))
@@ -728,7 +788,7 @@ export class ExecutionRecorder {
 		this.timeline.push({
 			type: 'tool-call',
 			kind: entry?.kind ?? 'tool',
-			name,
+			name: effectiveName,
 			toolCallId,
 			input: recordedInput,
 			output: undefined as unknown,

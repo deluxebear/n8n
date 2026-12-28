@@ -3,6 +3,8 @@ name: 'CI: Block fork PRs to release branches'
 on:
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   block-fork-prs:
     runs-on: ubuntu-slim

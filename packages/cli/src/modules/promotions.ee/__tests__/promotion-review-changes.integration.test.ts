@@ -20,6 +20,7 @@ import {
 	WorkflowRepository,
 } from '@n8n/db';
 import { Container } from '@n8n/di';
+import { DataSource } from '@n8n/typeorm';
 import type { InstanceSettings } from 'n8n-core';
 import assert from 'node:assert';
 import { mkdtempSync } from 'node:fs';
@@ -39,9 +40,10 @@ import { saveCredential, shareCredentialWithProjects } from '@test-integration/d
 import { createOwner, createUserShell } from '@test-integration/db/users';
 import { setupTestServer } from '@test-integration/utils';
 
+import { PromotionEnvironment } from '../database/entities/promotion-environment.entity';
+import { PromotionProvider } from '../database/entities/promotion-provider.entity';
 import { PromotionEnvironmentProjectRepository } from '../database/repositories/promotion-environment-project.repository';
 import { PromotionEnvironmentRepository } from '../database/repositories/promotion-environment.repository';
-import { PromotionProviderRepository } from '../database/repositories/promotion-provider.repository';
 import { PromotionReviewRepository } from '../database/repositories/promotion-review.repository';
 import { PromotionRunRepository } from '../database/repositories/promotion-run.repository';
 import { GitLabMergeRequestClient } from '../git-hosts/gitlab-merge-request.client';
@@ -99,8 +101,8 @@ afterAll(async () => {
 beforeEach(async () => {
 	await Container.get(PromotionRunRepository).delete({});
 	await Container.get(PromotionReviewRepository).delete({});
-	await Container.get(PromotionEnvironmentRepository).delete({});
-	await Container.get(PromotionProviderRepository).delete({});
+	await Container.get(DataSource).getRepository(PromotionEnvironment).delete({});
+	await Container.get(DataSource).getRepository(PromotionProvider).delete({});
 	await Container.get(SettingsRepository).delete({ key: 'promotions.projectEnvironments' });
 	await testDb.truncate([
 		'SharedCredentials',
@@ -144,14 +146,17 @@ beforeEach(async () => {
 	});
 
 	providerId = (await insertTokenProvider({ name: 'Reviews' })).id;
-	const environment = await Container.get(PromotionEnvironmentRepository).insertEnvironment({
-		name: 'Reviews',
-		scope: 'instance',
-		providerId,
-		remote: { schemaVersion: 1, remoteUrl: remoteFolder },
-		direction: 'promote',
-		settings: { schemaVersion: 1, baseBranchName: 'main', createBranchOnPromotion: true },
-	});
+	const environment = await Container.get(PromotionEnvironmentRepository).insertEnvironment(
+		{
+			name: 'Reviews',
+			scope: 'instance',
+			providerId,
+			remote: { schemaVersion: 1, remoteUrl: remoteFolder },
+			direction: 'promote',
+			settings: { schemaVersion: 1, baseBranchName: 'main', createBranchOnPromotion: true },
+		},
+		{},
+	);
 	environmentId = environment.id;
 	await Container.get(PromotionsService).clone(environmentId, owner);
 });
@@ -420,7 +425,7 @@ it('lists context for credential changes the review viewer can read', async () =
 	});
 }, 60_000);
 
-it('lists the missing dependencies that the author confirmed, as each reviewer sees them now', async () => {
+it('lists the missing dependencies that the head uses, as each reviewer sees them now', async () => {
 	const sales = await createTeamProject('Sales', owner);
 	const support = await createTeamProject('Support', owner);
 	const credential = await saveCredential(
@@ -441,6 +446,11 @@ it('lists the missing dependencies that the author confirmed, as each reviewer s
 		}),
 	);
 	await mergeOnHost(baseline.iid, baseline.commitSha);
+	// Sales owns this sub-workflow, and the selection leaves it out of the head.
+	const salesHelper = await createWorkflow(
+		{ name: 'Sales helper', nodes: [], connections: {} },
+		sales,
+	);
 	const ticket = await createWorkflow(
 		{
 			name: 'Open ticket',
@@ -455,6 +465,7 @@ it('lists the missing dependencies that the author confirmed, as each reviewer s
 					credentials: { httpHeaderAuth: { id: credential.id, name: credential.name } },
 				},
 				executeWorkflowNode(helper.id),
+				executeWorkflowNode(salesHelper.id),
 			],
 			connections: {},
 		},
@@ -466,6 +477,14 @@ it('lists the missing dependencies that the author confirmed, as each reviewer s
 			confirmMissingDependencies: true,
 		}),
 	);
+
+	const headFiles = await createFixtureGit(remoteFolder).raw([
+		'ls-tree',
+		'-r',
+		'--name-only',
+		review.commitSha,
+	]);
+	expect(headFiles).not.toContain(salesHelper.id);
 
 	const changes = await changesOf(review.reviewId);
 
@@ -500,6 +519,8 @@ it('lists the missing dependencies that the author confirmed, as each reviewer s
 			consumers,
 		},
 	]);
+	// A dependency of the reviewed project is not missing, though the head does not hold it.
+	expect(JSON.stringify(changes.missingDependencies)).not.toContain(salesHelper.id);
 	// The description of the merge request lists the same entries.
 	expect(hostMergeRequests.get(review.iid)?.description).toContain(
 		[

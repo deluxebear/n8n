@@ -24,13 +24,7 @@ import {
 	TelemetryProxy,
 } from '@n8n/backend-services';
 import { mockInstance, mockLogger } from '@n8n/backend-test-utils';
-import {
-	type AgentsConfig,
-	EndpointsConfig,
-	ExecutionsConfig,
-	GlobalConfig,
-	WorkflowsConfig,
-} from '@n8n/config';
+import { EndpointsConfig, ExecutionsConfig, GlobalConfig, WorkflowsConfig } from '@n8n/config';
 import {
 	GLOBAL_MEMBER_ROLE,
 	// Experiment cleanup (123_surface_mcp_to_claude_trial_users)
@@ -100,6 +94,7 @@ import type {
 	McpClientInfo,
 	ToolDefinition,
 	ToolHandlerResult,
+	ToolShape,
 } from '../mcp.types';
 import { McpPreferencesNoteService } from '../mcp-preferences-note.service';
 import { createWorkflow } from './mock.utils';
@@ -517,6 +512,7 @@ describe('McpService', () => {
 			const postHogClient = mockInstance(PostHogClient);
 			postHogClient.getFeatureFlags.mockResolvedValue({
 				'140_mcp_empty_preferences_note': 'variant',
+				'166_minified_mcp_server_instructions': 'variant',
 			});
 			const service = buildResolutionService({ postHogClient });
 
@@ -524,6 +520,7 @@ describe('McpService', () => {
 				instanceContextEnabled: true,
 				skillsExtensionEnabled: false,
 				preferencesNoteVariant: 'variant',
+				minifiedInstructionsVariant: 'variant',
 			});
 
 			expect(postHogClient.getFeatureFlags).toHaveBeenCalledTimes(1);
@@ -540,6 +537,21 @@ describe('McpService', () => {
 
 				await expect(service.resolveFeatureFlags(user)).resolves.toMatchObject({
 					preferencesNoteVariant: 'unassigned',
+				});
+			},
+		);
+
+		it.each([false, true, undefined])(
+			'labels a %s minified instructions flag as unassigned',
+			async (flagValue) => {
+				const postHogClient = mockInstance(PostHogClient);
+				postHogClient.getFeatureFlags.mockResolvedValue(
+					flagValue === undefined ? {} : { '166_minified_mcp_server_instructions': flagValue },
+				);
+				const service = buildResolutionService({ postHogClient });
+
+				await expect(service.resolveFeatureFlags(user)).resolves.toMatchObject({
+					minifiedInstructionsVariant: 'unassigned',
 				});
 			},
 		);
@@ -896,6 +908,26 @@ describe('McpService', () => {
 				expect(await initialize(mcpFeatureFlags())).not.toContain('get_user_preferences');
 			});
 
+			it('serves minified instructions only for the minified instructions variant', async () => {
+				const controlInstructions = await initialize(
+					mcpFeatureFlags({ minifiedInstructionsVariant: 'control' }),
+				);
+				const unassignedInstructions = await initialize(
+					mcpFeatureFlags({ minifiedInstructionsVariant: 'unassigned' }),
+				);
+				const variantInstructions = await initialize(
+					mcpFeatureFlags({ minifiedInstructionsVariant: 'variant' }),
+				);
+				const discoverVariantInstructions = await discover(
+					mcpFeatureFlags({ minifiedInstructionsVariant: 'variant' }),
+				);
+
+				expect(controlInstructions.length).toBeGreaterThan(2048);
+				expect(unassignedInstructions).toBe(controlInstructions);
+				expect(variantInstructions.length).toBeLessThanOrEqual(2048);
+				expect(discoverVariantInstructions).toBe(variantInstructions);
+			});
+
 			it('serves a 2025-era client through the stateless legacy fallback', async () => {
 				const handler = await buildHandler();
 
@@ -1173,7 +1205,6 @@ describe('McpService', () => {
 					eventBus,
 					mock<InstanceSettings>(),
 					mock<UserRepository>(),
-					mock<AgentsConfig>(),
 				).init();
 				vi.mocked(eventService.emit).mockImplementation(relayEvents.emit.bind(relayEvents));
 				const telemetry = mock<TelemetryProxy>();
@@ -1507,7 +1538,7 @@ describe('McpService', () => {
 			});
 
 			it('should pass the operation context to the tools the server registers', async () => {
-				const tools = new Map<string, ToolDefinition<z.ZodRawShape, ToolHandlerResult>>();
+				const tools = new Map<string, ToolDefinition<ToolShape, ToolHandlerResult>>();
 				const createRegistrar = mcpService.createToolRegistrar.bind(mcpService);
 				vi.spyOn(mcpService, 'createToolRegistrar').mockImplementation((...args) => {
 					const register = createRegistrar(...args);
@@ -1565,7 +1596,7 @@ describe('McpService', () => {
 
 		describe('get_workflow_execution data size limit', () => {
 			const captureTools = () => {
-				const tools = new Map<string, ToolDefinition<z.ZodRawShape, ToolHandlerResult>>();
+				const tools = new Map<string, ToolDefinition<ToolShape, ToolHandlerResult>>();
 				const createRegistrar = mcpService.createToolRegistrar.bind(mcpService);
 				vi.spyOn(mcpService, 'createToolRegistrar').mockImplementation((...args) => {
 					const register = createRegistrar(...args);
@@ -1807,7 +1838,7 @@ describe('McpService', () => {
 				mockInstance(WorkflowPublicationStatusService),
 			);
 
-			const tools = new Map<string, ToolDefinition<z.ZodRawShape, ToolHandlerResult>>();
+			const tools = new Map<string, ToolDefinition<ToolShape, ToolHandlerResult>>();
 			const createRegistrar = service.createToolRegistrar.bind(service);
 			vi.spyOn(service, 'createToolRegistrar').mockImplementation((...args) => {
 				const register = createRegistrar(...args);
@@ -1882,7 +1913,7 @@ describe('McpService', () => {
 				mockInstance(WorkflowPublicationStatusService),
 			);
 
-			const tools = new Map<string, ToolDefinition<z.ZodRawShape, ToolHandlerResult>>();
+			const tools = new Map<string, ToolDefinition<ToolShape, ToolHandlerResult>>();
 			const createRegistrar = service.createToolRegistrar.bind(service);
 			vi.spyOn(service, 'createToolRegistrar').mockImplementation((...args) => {
 				const register = createRegistrar(...args);

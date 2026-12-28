@@ -479,7 +479,7 @@ describe('MemoryOrchestrator.maybeObserveMidRun', () => {
 			await orchestrator.maybeObserveMidRun(next, runOptions());
 			expect(observe).toHaveBeenCalledTimes(2);
 			// The next turn has no request of its own, so the reminder anchors the window.
-			expect(next.forLlm('base').messages).toEqual([
+			expect(next.forLlm('base').messages).toMatchObject([
 				{ role: 'user', content: OBSERVATION_CONTINUATION_REMINDER },
 			]);
 			expect(await store.getActiveObservationLog({ observationScopeId: THREAD_ID })).toHaveLength(
@@ -669,6 +669,8 @@ describe('MemoryOrchestrator.maybeObserveMidRun', () => {
 	);
 
 	it('moves the cursor past empty results so a new run reads only new messages', async () => {
+		// Both runs share one millisecond, so only the keyset orders the messages.
+		vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
 		const store = new InMemoryMemory();
 		const inputs: ObservationLogObserverInput[] = [];
 		const observe = vi.fn(async (input: ObservationLogObserverInput) => {

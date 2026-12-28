@@ -38,9 +38,7 @@ mockApp.use.mockReturnValue(mockApp);
 
 vi.mock('express', async () => ({ __esModule: true, default: () => mockApp }));
 
-class TestServer extends AbstractServer {
-	async configure() {}
-}
+class TestServer extends AbstractServer {}
 
 describe('AbstractServer', () => {
 	const moduleRegistry = mock<ModuleRegistry>({ eligibleModules: [] });
@@ -85,6 +83,7 @@ describe('AbstractServer', () => {
 				form: 'form',
 				formTest: 'form-test',
 				formWaiting: 'form-waiting',
+				formDataFileSizeMax: 200,
 				webhook: 'webhook',
 				webhookTest: 'webhook-test',
 				webhookWaiting: 'webhook-waiting',
@@ -253,6 +252,24 @@ describe('AbstractServer', () => {
 					'Change one of these environment variables so that no path is equal to, or starts with, another path.',
 			);
 		});
+
+		it('does not warn when no webhook-style path hides a root-level controller route', () => {
+			testServer['warnAboutHiddenRootPaths'](['/mcp-server/http']);
+
+			expect(logger.warn).not.toHaveBeenCalled();
+		});
+
+		it('warns when a webhook-style path hides a root-level controller route', () => {
+			globalConfig.endpoints.mcp = 'mcp-server';
+
+			testServer['warnAboutHiddenRootPaths'](['/mcp-server/http']);
+
+			expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+				'Some endpoint paths overlap. Requests to one of these paths can reach the wrong handler and fail with a 404.\n' +
+					'  - N8N_ENDPOINT_MCP="mcp-server" overlaps the n8n path "/mcp-server/http"\n' +
+					'Change one of these environment variables so that no path is equal to, or starts with, another path.',
+			);
+		});
 	});
 
 	describe('webhook route registration', () => {
@@ -264,6 +281,10 @@ describe('AbstractServer', () => {
 			await testServer.start();
 
 			expect(createWebhookHandlerFor).toHaveBeenCalledWith(waitingForms, undefined, 'form');
+		});
+
+		it('should expose formDataFileSizeMax on app.locals for form templates', () => {
+			expect(mockApp.locals.maxFormDataSize).toBe(200);
 		});
 	});
 

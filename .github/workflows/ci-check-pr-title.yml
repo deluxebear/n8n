@@ -3,6 +3,9 @@ name: 'CI: Check PR Title'
 on:
   workflow_dispatch:
 
+permissions:
+  pull-requests: read
+
 jobs:
   check-pr-title:
     runs-on: ubuntu-latest

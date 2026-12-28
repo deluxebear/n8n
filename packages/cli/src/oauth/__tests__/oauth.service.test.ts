@@ -1,3 +1,4 @@
+import { OAUTH2_ERROR_CODES } from '@n8n/api-types';
 import { LockAcquisitionTimeoutError, LockService, Logger } from '@n8n/backend-common';
 import { OutboundHttp, SsrfProtectionService, type HttpRequestClient } from '@n8n/backend-network';
 import {
@@ -9,11 +10,12 @@ import {
 import { OAuthJweServiceProxy } from '@n8n/backend-services/auth';
 import { mockInstance } from '@n8n/backend-test-utils';
 import type { OAuth2CredentialData } from '@n8n/client-oauth2';
-import { AuthError as OAuth2AuthError } from '@n8n/client-oauth2';
+import { AuthError as OAuth2AuthError, ERROR_RESPONSES } from '@n8n/client-oauth2';
 import { GlobalConfig, SsrfProtectionConfig } from '@n8n/config';
 import { Time } from '@n8n/constants';
 import type { AuthenticatedRequest, CredentialsEntity, ICredentialsDb, User } from '@n8n/db';
 import { CredentialsRepository } from '@n8n/db';
+import Csrf from 'csrf';
 import type { Request, Response } from 'express';
 import { Credentials } from 'n8n-core';
 import type {
@@ -216,6 +218,36 @@ describe('OauthService', () => {
 			ssrfProtectionConfig.enabled = false;
 
 			expect(service.getSsrfBridge()).toBeUndefined();
+		});
+	});
+
+	describe('extractOAuthErrorDetails', () => {
+		it('should extract error code and description from an AuthError body', () => {
+			const error = new OAuth2AuthError('Client authentication failed', {
+				error: 'invalid_client',
+				error_description: 'The OAuth client was not found.',
+			});
+
+			expect(service.extractOAuthErrorDetails(error)).toEqual({
+				errorCode: 'invalid_client',
+				errorDescription: 'The OAuth client was not found.',
+			});
+		});
+
+		it('should omit empty or non-string fields on an AuthError body', () => {
+			const error = new OAuth2AuthError('request failed', {
+				error: '',
+				error_description: 123,
+			});
+
+			expect(service.extractOAuthErrorDetails(error)).toEqual({});
+		});
+
+		it('should return an empty object for non-AuthError instances or non-record bodies', () => {
+			expect(service.extractOAuthErrorDetails(new Error('boom'))).toEqual({});
+			expect(service.extractOAuthErrorDetails(new OAuth2AuthError('boom', 'not-a-record'))).toEqual(
+				{},
+			);
 		});
 	});
 
@@ -1470,6 +1502,42 @@ describe('OauthService', () => {
 			);
 		});
 
+		it('should resolve the callback data with only the secret providers of the credential project', async () => {
+			const csrfSecret = new Csrf().secretSync();
+			const state = { token: new Csrf().create(csrfSecret), createdAt: timestamp };
+			const req = mock<OAuthRequest.OAuth2Credential.Callback>({
+				query: { state: Buffer.from(JSON.stringify(state)).toString('base64') },
+				user: mock<User>({ id: 'user-id' }),
+			});
+			cacheService.get.mockResolvedValue({
+				csrfSecret,
+				stateData: { cid: 'credential-id', userId: 'user-id', origin: 'static-credential' },
+			});
+			credentialsFinderService.findCredentialForUser.mockResolvedValue(
+				mock<CredentialsEntity>({ id: 'credential-id' }),
+			);
+			vi.mocked(WorkflowExecuteAdditionalData.getBase).mockResolvedValue(
+				{} as IWorkflowExecuteAdditionalData,
+			);
+			credentialsHelper.getDecrypted.mockResolvedValue({ clientSecret: 'stored' });
+			credentialsHelper.limitExternalSecretProvidersToCredentialProject.mockImplementationOnce(
+				async (additionalData, credentialId) => {
+					additionalData.externalSecretProviderKeysAccessibleByCredential = new Set([
+						`${credentialId}-vault`,
+					]);
+				},
+			);
+			const providersSeenOnResolve: Array<Set<string> | undefined> = [];
+			credentialsHelper.applyDefaultsAndOverwrites.mockImplementationOnce(async (base, data) => {
+				providersSeenOnResolve.push(base.externalSecretProviderKeysAccessibleByCredential);
+				return data;
+			});
+
+			await service.resolveCredential(req);
+
+			expect(providersSeenOnResolve).toEqual([new Set(['credential-id-vault'])]);
+		});
+
 		describe('managed app version', () => {
 			const makeRequest = () => {
 				const token = new (require('csrf'))();
@@ -1866,6 +1934,49 @@ describe('OauthService', () => {
 			expect(res.render).toHaveBeenCalledWith('oauth-error-callback', {
 				error: { message, reason },
 			});
+		});
+
+		it('should include safe OAuth2 error code when passed explicitly', () => {
+			const res = mock<Response>();
+			const message = 'Client authentication failed';
+			const reason = 'Custom display reason';
+
+			service.renderCallbackError(res, message, reason, 'invalid_client');
+
+			expect(res.render).toHaveBeenCalledWith('oauth-error-callback', {
+				error: { message, reason, code: 'invalid_client' },
+			});
+		});
+
+		it('should not extract code from reason when code is not passed explicitly', () => {
+			const res = mock<Response>();
+			const message = 'Storage failed';
+			const reason = 'invalid_client: internal cause message';
+
+			service.renderCallbackError(res, message, reason);
+
+			expect(res.render).toHaveBeenCalledWith('oauth-error-callback', {
+				error: { message, reason },
+			});
+		});
+
+		it.each(['constructor', 'toString', 'unknown_code', 'invalid_client: suffix'])(
+			'should omit code when explicit code %s is not a known RFC 6749 error code',
+			(code) => {
+				const res = mock<Response>();
+				const message = 'Test error message';
+				const reason = 'Test reason';
+
+				service.renderCallbackError(res, message, reason, code);
+
+				expect(res.render).toHaveBeenCalledWith('oauth-error-callback', {
+					error: { message, reason },
+				});
+			},
+		);
+
+		it('should keep shared OAUTH2_ERROR_CODES aligned with client-oauth2 ERROR_RESPONSES', () => {
+			expect([...OAUTH2_ERROR_CODES].sort()).toEqual(Object.keys(ERROR_RESPONSES).sort());
 		});
 	});
 
